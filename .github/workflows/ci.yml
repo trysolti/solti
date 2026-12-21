@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go:
+    name: go (vet + build + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: gofmt check
+        run: test -z "$(gofmt -l api cli internal migrations scheduler session-gateway)"
+      - name: go vet
+        run: go vet ./...
+      - name: go build
+        run: |
+          go build ./...
+          cd sdks/go && go build ./...
+      - name: go test (unit)
+        run: |
+          go test ./...
+          cd sdks/go && go test ./...
+
+  integration:
+    name: go integration (postgres 18)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: bootstrap + server integration tests
+        run: bash tools/run-integration.sh
+
+  dashboard:
+    name: dashboard (build + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+      - name: install + build + test
+        working-directory: dashboard
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm test
+
+  strip-audit:
+    name: SaaS strip audit (G-STRIP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: strip audit
+        run: bash tools/strip-audit.sh
