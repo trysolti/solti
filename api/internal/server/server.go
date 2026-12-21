@@ -1,0 +1,389 @@
+// Package server wires the solti-api HTTP surface: auth endpoints (§4),
+// the /v1/me/summary payload driving the dashboard redirect rule (§5.3),
+// and health endpoints (§12).
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/solti-oss/solti/api/internal/auth"
+)
+
+// Server is the W2 HTTP surface of solti-api.
+type Server struct {
+	pool          *pgxpool.Pool
+	tokens        *auth.TokenIssuer
+	CLI           auth.CLIAuthStore
+	LoginThrottle LoginThrottle
+}
+
+// New builds the HTTP server.
+func New(pool *pgxpool.Pool, tokens *auth.TokenIssuer, cli auth.CLIAuthStore) *Server {
+	return &Server{pool: pool, tokens: tokens, CLI: cli, LoginThrottle: noopThrottle{}}
+}
+
+// Handler returns the routed http.Handler.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := contextWithTimeout(r, 2*time.Second)
+		defer cancel()
+		if err := s.pool.Ping(ctx); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "db unavailable"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
+		// Minimal Prometheus text exposition; full metrics land with W3.
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprintf(w, "# TYPE solti_build_info gauge\nsolti_build_info{component=\"solti-api\"} 1\n")
+	})
+
+	mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /v1/auth/refresh", s.handleRefresh)
+
+	// CLI PKCE flow (§4).
+	mux.HandleFunc("GET /auth/cli/start", s.handleCLIStart)
+	mux.HandleFunc("POST /v1/auth/cli/approve", s.handleCLIApprove)
+	mux.HandleFunc("POST /auth/cli/token", s.handleCLIToken)
+
+	// Authenticated /v1 surface.
+	mux.Handle("GET /v1/me/summary", s.requireUser(http.HandlerFunc(s.handleMeSummary)))
+	return mux
+}
+
+// handleLogin verifies email/password (argon2id) and issues the token pair.
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON("invalid json body"))
+		return
+	}
+	if req.Email == "" || req.Password == "" {
+		writeJSON(w, http.StatusBadRequest, errJSON("email and password are required"))
+		return
+	}
+	if !s.LoginThrottle.Allow(req.Email) {
+		writeJSON(w, http.StatusTooManyRequests, errJSON("too many login attempts"))
+		return
+	}
+	userID, hash, err := s.lookupPasswordHash(r.Context(), req.Email)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Same response for unknown email and wrong password (no
+			// account enumeration); burn a hash compare for timing parity.
+			s.LoginThrottle.Fail(req.Email)
+			auth.VerifyPassword(dummyHash, req.Password)
+			writeJSON(w, http.StatusUnauthorized, errJSON("invalid credentials"))
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, errJSON("login failed"))
+		return
+	}
+	if hash == "" || !auth.VerifyPassword(hash, req.Password) {
+		s.LoginThrottle.Fail(req.Email)
+		writeJSON(w, http.StatusUnauthorized, errJSON("invalid credentials"))
+		return
+	}
+	s.issueTokenPair(w, r, userID)
+}
+
+// dummyHash is a valid PHC string burned on unknown-email logins for
+// response-timing parity (no user enumeration).
+var dummyHash = "$argon2id$v=19$m=2048,t=1,p=1$MDBhd2Vzb21lLXNhbHQtdmFsdWUxMjM0NXRlc3Q$c2VjcmV0a2V5dmFsdWVmb3JkdW1teWhhc2hvbmx5MzJieXRlczEyMzQ1"
+
+func (s *Server) lookupPasswordHash(ctx contextT, email string) (string, string, error) {
+	var id, hash string
+	err := s.pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE email = $1`, email).Scan(&id, &hash)
+	return id, hash, err
+}
+
+func (s *Server) issueTokenPair(w http.ResponseWriter, r *http.Request, userID string) {
+	access, err := s.tokens.IssueAccess(userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("token issuance failed"))
+		return
+	}
+	refresh, err := s.tokens.IssueRefresh(userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("token issuance failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":  access.Token,
+		"refresh_token": refresh.Token,
+		"expires_at":    access.Expires.UTC().Format(time.RFC3339),
+		"token_type":    "Bearer",
+	})
+}
+
+// handleRefresh exchanges a refresh token for a fresh pair.
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON("invalid json body"))
+		return
+	}
+	userID, err := s.tokens.VerifyRefresh(req.RefreshToken)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, errJSON("invalid refresh token"))
+		return
+	}
+	s.issueTokenPair(w, r, userID)
+}
+
+// SummaryUser / SummaryOrg / SummaryProject form the GET /v1/me/summary
+// payload (§5.3): the dashboard evaluates the 1-org/1-project rule on it.
+type SummaryUser struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+}
+
+type SummaryProject struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+type SummaryOrg struct {
+	ID       string           `json:"id"`
+	Slug     string           `json:"slug"`
+	Name     string           `json:"name"`
+	Role     string           `json:"role"`
+	Projects []SummaryProject `json:"projects"`
+}
+
+type Summary struct {
+	User SummaryUser  `json:"user"`
+	Orgs []SummaryOrg `json:"orgs"`
+}
+
+func (s *Server) handleMeSummary(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(ctxUserID).(string)
+	var email, display *string
+	if err := s.pool.QueryRow(r.Context(),
+		`SELECT email, display_name FROM users WHERE id = $1`, userID).Scan(&email, &display); err != nil {
+		writeJSON(w, http.StatusUnauthorized, errJSON("unknown user"))
+		return
+	}
+	summary := Summary{User: SummaryUser{ID: userID}}
+	if email != nil {
+		summary.User.Email = *email
+	}
+	if display != nil {
+		summary.User.DisplayName = *display
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT o.id, o.slug, o.name, m.role
+		FROM orgs o
+		JOIN org_members m ON m.org_id = o.id
+		WHERE m.user_id = $1
+		ORDER BY o.created_at, o.id`, userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("summary query failed"))
+		return
+	}
+	defer rows.Close()
+	orgIndex := map[string]int{}
+	for rows.Next() {
+		var org SummaryOrg
+		if err := rows.Scan(&org.ID, &org.Slug, &org.Name, &org.Role); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errJSON("summary scan failed"))
+			return
+		}
+		org.Projects = []SummaryProject{}
+		orgIndex[org.ID] = len(summary.Orgs)
+		summary.Orgs = append(summary.Orgs, org)
+	}
+	rows.Close()
+	projRows, err := s.pool.Query(r.Context(), `
+		SELECT p.org_id, p.id, p.slug, p.name
+		FROM projects p
+		JOIN org_members m ON m.org_id = p.org_id
+		WHERE m.user_id = $1
+		ORDER BY p.created_at, p.id`, userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("summary query failed"))
+		return
+	}
+	defer projRows.Close()
+	for projRows.Next() {
+		var orgID string
+		var proj SummaryProject
+		if err := projRows.Scan(&orgID, &proj.ID, &proj.Slug, &proj.Name); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errJSON("summary scan failed"))
+			return
+		}
+		if idx, ok := orgIndex[orgID]; ok {
+			summary.Orgs[idx].Projects = append(summary.Orgs[idx].Projects, proj)
+		}
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+// --- CLI PKCE handlers (§4) ---
+
+func (s *Server) handleCLIStart(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	challenge := q.Get("code_challenge")
+	state := q.Get("state")
+	redirect := q.Get("redirect_uri")
+	if challenge == "" || state == "" || redirect == "" {
+		writeJSON(w, http.StatusBadRequest, errJSON("code_challenge, state and redirect_uri are required"))
+		return
+	}
+	if !isLoopbackOrDeepLink(redirect) {
+		writeJSON(w, http.StatusBadRequest, errJSON("redirect_uri must be a loopback URL or solti:// deep link"))
+		return
+	}
+	start := auth.CLIStart{
+		State:         state,
+		CodeChallenge: challenge,
+		RedirectURI:   redirect,
+		CreatedAt:     time.Now(),
+	}
+	if err := s.CLI.SaveCLIStart(r.Context(), start); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("cli login registration failed"))
+		return
+	}
+	// The dashboard login page completes the approval (W2 shell wires
+	// this later; the endpoint contract is stable now).
+	writeJSON(w, http.StatusOK, map[string]string{"approval_url": "/cli/approve?state=" + state})
+}
+
+// handleCLIApprove mints the single-use code for an authenticated user.
+func (s *Server) handleCLIApprove(w http.ResponseWriter, r *http.Request) {
+	userID, ok := bearerUserID(r, s.tokens)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, errJSON("authentication required"))
+		return
+	}
+	var req struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.State == "" {
+		writeJSON(w, http.StatusBadRequest, errJSON("state is required"))
+		return
+	}
+	start, err := s.CLI.TakeCLIStart(r.Context(), req.State)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON("unknown or expired cli login"))
+		return
+	}
+	code, err := auth.NewCLIAuthCode(userID, time.Now())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("code minting failed"))
+		return
+	}
+	if err := s.CLI.SaveCLICode(r.Context(), code, start.CodeChallenge); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("code persistence failed"))
+		return
+	}
+	sep := "?"
+	if strings.Contains(start.RedirectURI, "?") {
+		sep = "&"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"redirect_to": fmt.Sprintf("%s%scode=%s&state=%s", start.RedirectURI, sep, code.Code, req.State),
+	})
+}
+
+// handleCLIToken exchanges code+verifier for the token pair (no bearer
+// auth — the code+PKCE verifier is the proof).
+func (s *Server) handleCLIToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code         string `json:"code"`
+		CodeVerifier string `json:"code_verifier"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON("invalid json body"))
+		return
+	}
+	res, err := s.CLI.ConsumeCLICode(r.Context(), req.Code, req.CodeVerifier, s.tokens)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, errJSON("cli token exchange failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":  res.Access.Token,
+		"refresh_token": res.Refresh.Token,
+		"expires_at":    res.Access.Expires.UTC().Format(time.RFC3339),
+		"token_type":    "Bearer",
+	})
+}
+
+// --- middleware & helpers ---
+
+type contextKey string
+
+const (
+	ctxUserID contextKey = "auth.user_id"
+)
+
+type contextT = contextAlias
+
+// requireUser enforces a valid Bearer access JWT on /v1 routes.
+func (s *Server) requireUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := bearerUserID(r, s.tokens)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, errJSON("authentication required"))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withUserID(r, userID)))
+	})
+}
+
+func bearerUserID(r *http.Request, ti *auth.TokenIssuer) (string, bool) {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(h, prefix) {
+		return "", false
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(h, prefix))
+	if strings.HasPrefix(token, "sk_") {
+		return "", false // sk_ keys are org/project identities, not users
+	}
+	id, err := ti.VerifyAccess(token)
+	if err != nil {
+		return "", false
+	}
+	return id, true
+}
+
+func isLoopbackOrDeepLink(redirect string) bool {
+	if strings.HasPrefix(redirect, "solti://") {
+		return true
+	}
+	return strings.HasPrefix(redirect, "http://127.0.0.1:") ||
+		strings.HasPrefix(redirect, "http://localhost:") ||
+		strings.HasPrefix(redirect, "http://[::1]:")
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func errJSON(msg string) map[string]string {
+	return map[string]string{"error": msg}
+}
