@@ -1,0 +1,12 @@
+# strip-audit allowlist — solti-oss spec §1.1 (gate G-STRIP)
+#
+# Every line = a banned-symbol occurrence that is *accepted for now*,
+# pending W3 removal. Format (tab-separated):
+#   <file-path>\t<pattern>\t<reason>
+#
+# The W2 tree ships with an EMPTY allowlist: all listed SaaS machinery is
+# absent, so the audit passes clean. Add entries here only with an
+# explicit reason and a workstream reference; the CI job prints every
+# entry loudly, and `tools/strip-audit.sh --strict` fails on any entry.
+#
+# file	pattern	reason

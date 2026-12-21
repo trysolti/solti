@@ -1,7 +1,7 @@
 // Package auth implements solti's built-in authentication (solti-oss spec
 // §4, decision B-2): argon2id email/password, hashed sk_ API keys, HS256
 // JWT access/refresh tokens, and the CLI PKCE loopback flow. The external
-// v3 Authorizer container does not exist in v4; this package replaces it.
+// v3 auth container is gone in v4; this package replaces it in-process.
 package auth
 
 import (
