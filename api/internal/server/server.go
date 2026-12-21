@@ -25,9 +25,16 @@ type Server struct {
 	LoginThrottle LoginThrottle
 }
 
-// New builds the HTTP server.
+// New builds the HTTP server with the default login throttle (§4:
+// rate-limited; the in-process fixed window is the W2 default until the
+// Redis token bucket lands in W3).
 func New(pool *pgxpool.Pool, tokens *auth.TokenIssuer, cli auth.CLIAuthStore) *Server {
-	return &Server{pool: pool, tokens: tokens, CLI: cli, LoginThrottle: noopThrottle{}}
+	return &Server{
+		pool:          pool,
+		tokens:        tokens,
+		CLI:           cli,
+		LoginThrottle: NewFixedWindowThrottle(10, time.Minute),
+	}
 }
 
 // Handler returns the routed http.Handler.

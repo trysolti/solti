@@ -23,17 +23,11 @@ func withUserID(r *http.Request, userID string) context.Context {
 // LoginThrottle rate-limits login attempts per email (§4: "rate-limited,
 // Redis token bucket"). The production Redis bucket lands with the
 // scheduler's Redis wiring (W3); the fixed-window memory limiter below
-// is the W2 default and the noop variant serves tests.
+// is the W2 default.
 type LoginThrottle interface {
 	Allow(email string) bool
 	Fail(email string)
 }
-
-type noopThrottle struct{}
-
-func (noopThrottle) Allow(string) bool { return true }
-
-func (noopThrottle) Fail(string) {}
 
 // FixedWindowThrottle is an in-process fixed-window limiter.
 type FixedWindowThrottle struct {

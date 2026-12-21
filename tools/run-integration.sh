@@ -36,5 +36,7 @@ done
 
 echo "run-integration: running integration tests"
 cd "$(git rev-parse --show-toplevel)"
-SOLTI_TEST_BOOTSTRAP_DSN="$DSN" go test -tags=integration -count=1 \
+# -p 1: both packages migrate/truncate the same database — run sequentially
+# to avoid DDL races (pg_type duplicate key on concurrent CREATE EXTENSION).
+SOLTI_TEST_BOOTSTRAP_DSN="$DSN" go test -tags=integration -count=1 -p 1 \
   ./api/internal/bootstrap/... ./api/internal/server/... "$@"

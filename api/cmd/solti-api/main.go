@@ -76,9 +76,9 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		logger.Info("bootstrap finished", "status", string(res.Status))
 	}
 
-	throttle := server.NewFixedWindowThrottle(10, time.Minute)
+	// server.New installs the default login throttle (fixed window,
+	// 10 failures/min; Redis token bucket lands in W3).
 	handler := server.New(pool, tokens, auth.NewMemoryCLIAuthStore())
-	handler.LoginThrottle = throttle
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,

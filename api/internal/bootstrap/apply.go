@@ -143,6 +143,9 @@ func (r *Runner) apply(ctx context.Context, tx pgx.Tx, decl *Declaration, digest
 
 	// api_key block absent → skip entirely (§5.1).
 	if decl.APIKey == nil {
+		if err := r.recordDigest(ctx, tx, digest); err != nil {
+			return nil, err
+		}
 		return res, nil
 	}
 	key, err := r.ensureAPIKey(ctx, tx, decl, orgID, userID, getenv)
@@ -150,7 +153,22 @@ func (r *Runner) apply(ctx context.Context, tx pgx.Tx, decl *Declaration, digest
 		return nil, err
 	}
 	res.APIKey = key
+	if err := r.recordDigest(ctx, tx, digest); err != nil {
+		return nil, err
+	}
 	return res, nil
+}
+
+// recordDigest writes the singleton bootstrap_state row (§5.2) after all
+// objects exist; the surrounding transaction makes the guard atomic with
+// the created objects.
+func (r *Runner) recordDigest(ctx context.Context, tx pgx.Tx, digest []byte) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO bootstrap_state (id, digest) VALUES (1, $1)
+		 ON CONFLICT (id) DO UPDATE SET digest = EXCLUDED.digest, applied_at = now()`, digest); err != nil {
+		return fmt.Errorf("bootstrap: record bootstrap_state: %w", err)
+	}
+	return nil
 }
 
 // upsertUser creates the user or, in reapply mode, reuses the existing
