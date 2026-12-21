@@ -1,19 +1,17 @@
-package auth
+// Package pkce implements the RFC 7636 PKCE primitives shared by
+// solti-api (server-side CLI flow, solti-oss spec §4) and the solti CLI
+// (client-side loopback login). Module-root internal: importable by all
+// components in the monorepo.
+package pkce
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"regexp"
 )
-
-// CLI PKCE flow (solti-oss spec §4): `solti login` opens the browser at
-// GET /auth/cli/start (PKCE S256 + state); the API redirects back to the
-// CLI's loopback callback (or the solti:// deep link) with an
-// authorization code; the CLI exchanges code + code_verifier for the
-// token pair. This file holds the RFC 7636 primitives shared by the API
-// handlers and the CLI implementation (cli/cmd/solti).
 
 // verifierRe enforces the RFC 7636 code_verifier charset:
 // [A-Za-z0-9-._~]{43,128}.
@@ -23,17 +21,14 @@ var verifierRe = regexp.MustCompile(`^[A-Za-z0-9\-._~]{43,128}$`)
 // (68 bytes → ~91 base64url chars, inside the 43..128 RFC window).
 const verifierEntropy = 68
 
-// reader-local alias so tests can swap entropy via auth.reader.
-func readFull(b []byte) error {
-	_, err := io.ReadFull(reader, b)
-	return err
-}
+// reader is the entropy source (swapped by tests).
+var reader io.Reader = rand.Reader
 
 // NewCodeVerifier returns a fresh RFC 7636 code_verifier string.
 func NewCodeVerifier() (string, error) {
 	buf := make([]byte, verifierEntropy)
-	if err := readFull(buf); err != nil {
-		return "", fmt.Errorf("auth: code verifier generation failed: %w", err)
+	if _, err := io.ReadFull(reader, buf); err != nil {
+		return "", fmt.Errorf("pkce: code verifier generation failed: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
@@ -56,8 +51,8 @@ func ValidateCodeVerifier(verifier string) bool {
 // the CLI login round trip.
 func NewState() (string, error) {
 	buf := make([]byte, 24)
-	if err := readFull(buf); err != nil {
-		return "", fmt.Errorf("auth: state generation failed: %w", err)
+	if _, err := io.ReadFull(reader, buf); err != nil {
+		return "", fmt.Errorf("pkce: state generation failed: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }

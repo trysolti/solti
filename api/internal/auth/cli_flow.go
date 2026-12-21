@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -50,7 +51,7 @@ type CLIAuthCode struct {
 // NewCLIAuthCode mints a fresh single-use code bound to userID.
 func NewCLIAuthCode(userID string, now time.Time) (CLIAuthCode, error) {
 	buf := make([]byte, cliCodeByteLen)
-	if err := readFull(buf); err != nil {
+	if _, err := io.ReadFull(reader, buf); err != nil {
 		return CLIAuthCode{}, fmt.Errorf("auth: cli code generation failed: %w", err)
 	}
 	return CLIAuthCode{

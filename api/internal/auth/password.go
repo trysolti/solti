@@ -14,6 +14,21 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/argon2"
+
+	"github.com/solti-oss/solti/internal/pkce"
+)
+
+// reader is the salt entropy source (overridden by tests).
+var reader io.Reader = rand.Reader
+
+// PKCE primitives are the shared RFC 7636 implementation
+// (internal/pkce); re-exported here so the auth package keeps the
+// single-surface API used by the server-side CLI flow.
+var (
+	NewCodeVerifier      = pkce.NewCodeVerifier
+	CodeChallengeS256    = pkce.CodeChallengeS256
+	ValidateCodeVerifier = pkce.ValidateCodeVerifier
+	NewState             = pkce.NewState
 )
 
 // PHC encoding of an argon2id hash: $argon2id$v=19$m=...,t=...,p=...$salt$key
@@ -31,9 +46,6 @@ const (
 // phcB64 is the PHC string encoding: standard base64 without padding,
 // strict decode — a corrupted digest must never verify.
 var phcB64 = base64.RawStdEncoding.Strict()
-
-// reader is the salt entropy source (overridden by tests).
-var reader io.Reader = rand.Reader
 
 // PasswordHash mints an argon2id PHC string for users.password_hash with
 // the package defaults.
