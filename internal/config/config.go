@@ -48,11 +48,11 @@ type ServerConfig struct {
 }
 
 // DeploymentConfig is the §3.1 deployment block: exactly one cloud
-// (Host VM / Cluster attached IAM, decision B-3 — zero Connections/WIF).
+// (Host VM / Cluster attached IAM, decision B-3 — host-attached identity only).
 type DeploymentConfig struct {
 	Cloud     string   `yaml:"cloud"`      // gcp | aws | azure
 	Region    string   `yaml:"region"`     // FixedRegionSpotRouter home region
-	ProjectID string   `yaml:"project_id"` // provider-specific host project/account/subscription id
+	ProjectID string   `yaml:"project_id"` // provider-specific host project id (AWS account / Azure tenant id)
 	VM        VMConfig `yaml:"vm"`
 }
 
@@ -75,6 +75,12 @@ const (
 func (v VMConfig) SpotEnabled() bool {
 	return v.Spot == nil || *v.Spot
 }
+
+// Router kinds (§3.5).
+const (
+	RouterKindFixedRegionSpot = "fixed_region_spot"
+	RouterKindScarcity        = "scarcity_intra_cloud"
+)
 
 // StorageConfig mirrors the storage: block (§3.1, §3.3). builtin = the
 // Compose/Helm bundled MinIO exposed as s3compat; external providers use
@@ -238,7 +244,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: registry.repository is required when registry.provider is %q", c.Registry.Provider)
 	}
 	switch c.Router.Kind {
-	case "", "fixed_region_spot", "scarcity_intra_cloud":
+	case "", RouterKindFixedRegionSpot, RouterKindScarcity:
 	default:
 		return fmt.Errorf("config: router.kind must be fixed_region_spot or scarcity_intra_cloud")
 	}
