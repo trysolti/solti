@@ -20,6 +20,12 @@ func withUserID(r *http.Request, userID string) context.Context {
 	return context.WithValue(r.Context(), ctxUserID, userID)
 }
 
+// withIdentity attaches the resolved caller identity (JWT user or sk_
+// key, §4) to the request context.
+func withIdentity(r *http.Request, id Identity) context.Context {
+	return context.WithValue(r.Context(), identityKey{}, id)
+}
+
 // LoginThrottle rate-limits login attempts per email (§4: "rate-limited,
 // Redis token bucket"). The production Redis bucket lands with the
 // scheduler's Redis wiring (W3); the fixed-window memory limiter below

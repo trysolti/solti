@@ -1,0 +1,100 @@
+// Package metrics provides the Prometheus instrumentation shared by all
+// Go services (solti-oss spec §12: /healthz, /readyz, Prometheus /metrics
+// on all Go services). Domain metrics cover the session lifecycle,
+// scheduler ticks, VM provisioning and the §7.2/§7.3 VM paths.
+package metrics
+
+import (
+	"net/http"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+// Set is the solti control-plane metric set. Register once per process.
+type Set struct {
+	registry *prometheus.Registry
+
+	// Session lifecycle transitions (§7.1).
+	SessionTransitions *prometheus.CounterVec
+	// Scheduler tick loop (§8).
+	SchedulerTicks     prometheus.Counter
+	SchedulerTickHists *prometheus.HistogramVec
+	// VM provisioning / teardown (§3.2, G-PROV).
+	VMProvision prometheus.CounterVec
+	VMTeardown  prometheus.CounterVec
+	// §7.2/§7.3 VM paths.
+	VMTokensIssued prometheus.Counter
+	VMBootstraps   *prometheus.CounterVec
+	VMCallbacks    *prometheus.CounterVec
+	// HTTP requests served by the API.
+	HTTPRequests *prometheus.CounterVec
+}
+
+// New builds and registers the metric set (includes Go runtime +
+// process collectors; no per-request histograms until data demands them).
+func New() *Set {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+	s := &Set{registry: reg}
+
+	s.SessionTransitions = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_session_transitions_total",
+		Help: "Agent session state transitions (§7.1).",
+	}, []string{"from", "to"})
+	s.SchedulerTicks = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_scheduler_ticks_total",
+		Help: "Scheduler tick loop iterations (§8).",
+	})
+	s.SchedulerTickHists = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "solti_scheduler_pass_seconds",
+		Help:    "Duration of scheduler passes (provision/supervise/teardown/reap).",
+		Buckets: prometheus.ExponentialBuckets(0.01, 2, 10),
+	}, []string{"pass"})
+	s.VMProvision = *prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_vm_provisions_total",
+		Help: "VM provisioning attempts by provider and result.",
+	}, []string{"provider", "result"})
+	s.VMTeardown = *prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_vm_teardowns_total",
+		Help: "VM teardown attempts by provider and result.",
+	}, []string{"provider", "result"})
+	s.VMTokensIssued = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_vm_tokens_issued_total",
+		Help: "SOLTI_VM_TOKEN issuances (§7.2).",
+	})
+	s.VMBootstraps = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_vm_bootstrap_requests_total",
+		Help: "One-time VM bootstrap pull attempts (§7.2) by result.",
+	}, []string{"result"})
+	s.VMCallbacks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_vm_callbacks_total",
+		Help: "Outbound-only VM callback hits (§7.3) by endpoint and result.",
+	}, []string{"endpoint", "result"})
+	s.HTTPRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_http_requests_total",
+		Help: "HTTP requests by method, route pattern and status.",
+	}, []string{"method", "route", "status"})
+
+	reg.MustRegister(
+		s.SessionTransitions,
+		s.SchedulerTicks,
+		s.SchedulerTickHists,
+		&s.VMProvision,
+		&s.VMTeardown,
+		s.VMTokensIssued,
+		s.VMBootstraps,
+		s.VMCallbacks,
+		s.HTTPRequests,
+	)
+	return s
+}
+
+// Handler serves /metrics.
+func (s *Set) Handler() http.Handler {
+	return promhttp.HandlerFor(s.registry, promhttp.HandlerOpts{})
+}

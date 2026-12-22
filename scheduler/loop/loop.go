@@ -1,0 +1,437 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/solti-oss/solti/internal/cost"
+	"github.com/solti-oss/solti/internal/metrics"
+	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/solti-oss/solti/internal/provider/router"
+	"github.com/solti-oss/solti/internal/provider/userdata"
+	"github.com/solti-oss/solti/internal/vmtoken"
+)
+
+// Tunables (§8).
+const (
+	// DefaultTick is the SOLTI_SCHEDULER_TICK default.
+	DefaultTick = 5 * time.Second
+	// IdleKillAfter is the 15-minute no-viewer idle kill (§8).
+	IdleKillAfter = 15 * time.Minute
+	// ReapEvery is the orphan reaper cadence (§8: hourly).
+	ReapEvery = time.Hour
+	// ProvisionTimeout bounds a provisioning attempt before failure.
+	ProvisionTimeout = 5 * time.Minute
+	// ClaimBatchSize bounds the per-tick claim.
+	ClaimBatchSize = 10
+	// DefaultVMFamily is the default VMSize family when the template
+	// carries no vm hint (documented interpretation: §6.2's template
+	// shape has no mandatory size field).
+	DefaultVMFamily = "e2-small"
+)
+
+// Loop drives the §8 tick loop for a single cloud.
+type Loop struct {
+	Store   Store
+	Compute compute.ComputeProvider
+	Router  router.PlacementRouter
+	Tokens  *vmtoken.Store
+	Baker   compute.ImageBaker // stock-image resolution (§7.4); nil = baked only
+	Cost    costEstimator
+	Metrics *metrics.Set
+	Log     *slog.Logger
+
+	// Cloud/region/disk/image come from the §3.1 deployment config.
+	Cloud       string
+	Region      string
+	ProjectID   string
+	DiskGB      int
+	ImageMode   string // baked | stock
+	ImageFamily string
+	// APIURL is the SOLTI_API_URL baked into the §7.2 user-data payload.
+	APIURL string
+
+	// Tick cadence + clock seams (tests).
+	Tick time.Duration
+	Now  func() time.Time
+}
+
+// costEstimator is the §11 seam (internal/cost.Estimator satisfies it).
+type costEstimator interface {
+	EstimateFor(ctx context.Context, provider compute.ProviderName, family string, spot bool) (cost.Estimate, error)
+}
+
+// Run executes the tick loop until ctx is canceled: provision →
+// supervise → teardown/idle-kill passes each tick, the orphan reaper
+// hourly (§8).
+func (l *Loop) Run(ctx context.Context) error {
+	tick := l.Tick
+	if tick <= 0 {
+		tick = DefaultTick
+	}
+	reap := time.NewTicker(ReapEvery)
+	defer reap.Stop()
+	l.Log.Info("scheduler loop started", "tick", tick.String())
+	for {
+		l.SupervisePass(ctx)
+		l.IdleKillPass(ctx)
+		l.ProvisionPass(ctx, ClaimBatchSize)
+		select {
+		case <-ctx.Done():
+			l.Log.Info("scheduler loop stopped")
+			return nil
+		case <-time.After(tick):
+		case <-reap.C:
+			l.ReapPass(ctx)
+		}
+	}
+}
+
+// runPass times a named pass into §12 metrics.
+func (l *Loop) runPass(ctx context.Context, name string, body func(context.Context)) {
+	start := time.Now()
+	defer func() {
+		if r := recover(); r != nil {
+			l.Log.Error("scheduler pass panicked", "pass", name, "panic", r)
+		}
+		l.Metrics.SchedulerTickHists.WithLabelValues(name).Observe(time.Since(start).Seconds())
+	}()
+	body(ctx)
+	l.Metrics.SchedulerTicks.Inc()
+}
+
+// ProvisionPass claims scheduled sessions and provisions their VMs
+// (§8): router decision → vm token mint → user-data payload →
+// ComputeProvider.Provision. Redis provision locks/cooldowns are W4
+// (package comment).
+func (l *Loop) ProvisionPass(ctx context.Context, limit int) {
+	l.runPass(ctx, "provision", func(ctx context.Context) {
+		claimed, err := l.Store.ClaimScheduled(ctx, limit)
+		if err != nil {
+			l.Log.Error("claim scheduled sessions", "err", err)
+			return
+		}
+		for _, sess := range claimed {
+			l.provisionSession(ctx, sess)
+		}
+	})
+}
+
+func (l *Loop) provisionSession(ctx context.Context, sess SessionRow) {
+	dec, err := l.Router.Pick(ctx, router.PlacementRequest{
+		ProjectID: sess.ProjectID,
+		Size:      sessionSize(sess),
+		Session:   "agent_session",
+		Priority:  "cost",
+	})
+	if err != nil {
+		l.failSession(ctx, sess, "routing failed: "+err.Error())
+		return
+	}
+	// §7.2 step 1: mint the single-use token (TTL 15 min) pre-bound to
+	// the session; it travels ONLY via the cloud user-data payload.
+	clearToken, err := l.Tokens.Mint(ctx, sess.ID, vmtoken.DefaultTTL)
+	if err != nil {
+		l.failSession(ctx, sess, "vm token mint failed: "+err.Error())
+		return
+	}
+	cloud := l.Cloud
+	if cloud == "" {
+		cloud = string(dec.Provider)
+	}
+	payload, shape, err := userdata.Build(cloud, userdata.Payload{
+		APIURL:     l.APIURL,
+		VMToken:    clearToken,
+		RegionHint: dec.Region,
+	})
+	if err != nil {
+		l.failSession(ctx, sess, "user-data build failed: "+err.Error())
+		return
+	}
+	imageRef, err := l.imageRef(ctx, dec.Region)
+	if err != nil {
+		l.failSession(ctx, sess, "image resolution failed: "+err.Error())
+		return
+	}
+	spec := compute.VMSpec{
+		SessionID: sess.ID,
+		Name:      shortSessionName(sess.ID),
+		Region:    dec.Region,
+		Zone:      dec.Zone,
+		Size:      sessionSize(sess),
+		Spot:      dec.Spot,
+		DiskGB:    l.DiskGB,
+		ImageRef:  imageRef,
+		UserData:  payload,
+		Labels: map[string]string{
+			"solti_session": sess.ID,
+			"solti_source":  dec.Source,
+		},
+	}
+	provCtx, cancel := context.WithTimeout(ctx, ProvisionTimeout)
+	defer cancel()
+	ref, err := l.Compute.Provision(provCtx, spec)
+	_ = shape
+	if err != nil {
+		l.failSession(ctx, sess, "provision failed: "+err.Error())
+		l.Metrics.VMProvision.WithLabelValues(string(l.Compute.Name()), "error").Inc()
+		return
+	}
+	decNote := dec.Note
+	if decNote == nil {
+		decNote = json.RawMessage("null")
+	}
+	vm := VMRefJSON{
+		Provider:   string(ref.Provider),
+		ProviderID: ref.ProviderID,
+		Zone:       ref.Zone,
+		Region:     ref.Region,
+		Spot:       spec.Spot,
+		Decision:   decNote,
+	}
+	if sizeRaw, err := json.Marshal(sessionSize(sess)); err == nil {
+		vm.Size = sizeRaw
+	}
+	if err := l.Store.UpdateVM(ctx, sess.ID, vm); err != nil {
+		l.failSession(ctx, sess, "vm record update failed: "+err.Error())
+		return
+	}
+	// §11: estimated cloud cost attached to the session row.
+	if l.Cost != nil {
+		est, err := l.Cost.EstimateFor(ctx, compute.ProviderName(cloud), sessionSize(sess).Family, spec.Spot)
+		if err == nil {
+			raw, _ := json.Marshal(est)
+			_ = l.Store.SetCostEstimate(ctx, sess.ID, raw)
+		}
+	}
+	l.Store.AppendEvent(ctx, sess.ID, "provisioned", map[string]any{
+		"provider": vm.Provider, "provider_id": vm.ProviderID,
+		"zone": vm.Zone, "region": vm.Region, "spot": vm.Spot,
+	})
+	l.Metrics.VMProvision.WithLabelValues(string(ref.Provider), "ok").Inc()
+	l.Metrics.VMTokensIssued.Inc()
+	l.Log.Info("vm provisioned", "session", sess.ID, "provider_id", ref.ProviderID, "zone", ref.Zone)
+}
+
+// imageRef resolves the §7.4 image per deployment.vm.image.
+func (l *Loop) imageRef(ctx context.Context, region string) (string, error) {
+	if l.ImageMode == "baked" && l.ImageFamily != "" && l.ProjectID != "" {
+		return fmt.Sprintf("projects/%s/global/images/family/%s", l.ProjectID, l.ImageFamily), nil
+	}
+	if l.Baker != nil {
+		return l.Baker.StockImage(ctx, region)
+	}
+	return "", fmt.Errorf("stock image resolution requires an ImageBaker")
+}
+
+// SupervisePass advances in-flight sessions (§8): provisioning → booting
+// on provider RUNNING; stalled provisions fail; tearing_down sessions
+// get their idempotent teardown and land completed.
+func (l *Loop) SupervisePass(ctx context.Context) {
+	l.runPass(ctx, "supervise", func(ctx context.Context) {
+		// Provisioning → booting/failed.
+		provisioning, err := l.Store.ByState(ctx, []string{StateProvisioning}, 100)
+		if err != nil {
+			l.Log.Error("list provisioning sessions", "err", err)
+			return
+		}
+		for _, sess := range provisioning {
+			l.superviseProvisioning(ctx, sess)
+		}
+		// tearing_down → completed/canceled (idempotent teardown, §3.2).
+		tearing, err := l.Store.ByState(ctx, []string{StateTearingDown}, 100)
+		if err != nil {
+			l.Log.Error("list tearing_down sessions", "err", err)
+			return
+		}
+		for _, sess := range tearing {
+			l.completeTeardown(ctx, sess, StateCompleted)
+		}
+	})
+}
+
+func (l *Loop) superviseProvisioning(ctx context.Context, sess SessionRow) {
+	vm := parseVMRef(sess.VM)
+	if vm.ProviderID == "" {
+		// No provider record yet — a provision crash between claim and
+		// record write; fail the session (the reaper would catch a VM).
+		l.failSession(ctx, sess, "provisioning session has no vm record")
+		return
+	}
+	if sess.DispatchedAt != nil && time.Since(*sess.DispatchedAt) > ProvisionTimeout {
+		ref := compute.VMRef{Provider: compute.ProviderName(vm.Provider), ProviderID: vm.ProviderID, Zone: vm.Zone, Region: vm.Region}
+		_ = l.Compute.Teardown(ctx, ref)
+		l.failSession(ctx, sess, "provision timed out")
+		return
+	}
+	state, err := l.Compute.Status(ctx, compute.VMRef{
+		Provider: compute.ProviderName(vm.Provider), ProviderID: vm.ProviderID, Zone: vm.Zone, Region: vm.Region,
+	})
+	if err != nil {
+		if errIsNotFound(err) {
+			l.failSession(ctx, sess, "provisioned vm vanished (status: not found)")
+		}
+		return // transient API error; retry next tick
+	}
+	if state == compute.StateRunning {
+		ok, err := l.Store.Transition(ctx, sess.ID, []string{StateProvisioning}, StateBooting, "")
+		if err == nil && ok {
+			l.Store.AppendEvent(ctx, sess.ID, "vm_running", nil)
+			l.Metrics.SessionTransitions.WithLabelValues(StateProvisioning, StateBooting).Inc()
+		}
+	}
+}
+
+// IdleKillPass implements the §8 idle kill: running (never turn_running,
+// §9.1) with idle_since older than 15 min → tearing_down. Session
+// timeout_seconds expiry lands here too.
+func (l *Loop) IdleKillPass(ctx context.Context) {
+	l.runPass(ctx, "idle-kill", func(ctx context.Context) {
+		active, err := l.Store.ByState(ctx, []string{StateRunning, StateIdle, StateBooting}, 200)
+		if err != nil {
+			l.Log.Error("list active sessions", "err", err)
+			return
+		}
+		now := l.now()
+		for _, sess := range active {
+			if sess.IdleSince != nil && now.Sub(*sess.IdleSince) >= IdleKillAfter {
+				ok, err := l.Store.Transition(ctx, sess.ID, []string{StateRunning, StateIdle, StateBooting}, StateTearingDown, "")
+				if err == nil && ok {
+					l.Store.AppendEvent(ctx, sess.ID, "idle_kill", map[string]any{"idle_minutes": now.Sub(*sess.IdleSince).Minutes()})
+					l.Metrics.SessionTransitions.WithLabelValues(sess.State, StateTearingDown).Inc()
+					l.Log.Info("idle kill", "session", sess.ID)
+				}
+				continue
+			}
+			// Session timeout (§9.3 bounds): started + timeout exceeded.
+			if sess.StartedAt != nil && sess.TimeoutSeconds > 0 &&
+				now.Sub(*sess.StartedAt) > time.Duration(sess.TimeoutSeconds)*time.Second {
+				ok, err := l.Store.Transition(ctx, sess.ID, []string{StateRunning, StateIdle, StateBooting, StateTurnRunning}, StateTearingDown, "session timeout")
+				if err == nil && ok {
+					l.Store.AppendEvent(ctx, sess.ID, "timeout", nil)
+					l.Metrics.SessionTransitions.WithLabelValues(sess.State, StateTearingDown).Inc()
+				}
+			}
+		}
+	})
+}
+
+// ReapPass is the §8 orphan reaper: hourly ListOrphans sweep; VMs whose
+// session row is terminal/missing (or points elsewhere) are torn down
+// idempotently.
+func (l *Loop) ReapPass(ctx context.Context) {
+	l.runPass(ctx, "reap", func(ctx context.Context) {
+		orphans, err := l.Compute.ListOrphans(ctx, map[string]string{})
+		if err != nil {
+			l.Log.Error("orphan sweep", "err", err)
+			return
+		}
+		if len(orphans) == 0 {
+			return
+		}
+		ids := make([]string, 0, len(orphans))
+		for _, ref := range orphans {
+			ids = append(ids, ref.ProviderID)
+		}
+		rows, err := l.Store.SessionsByVMIDs(ctx, ids)
+		if err != nil {
+			l.Log.Error("orphan sweep session lookup", "err", err)
+			return
+		}
+		for _, ref := range orphans {
+			sess, known := rows[ref.ProviderID]
+			if known && !terminal(sess.State) && sess.State != StateTearingDown {
+				continue // live session owns this VM
+			}
+			if err := l.Compute.Teardown(ctx, ref); err != nil {
+				l.Log.Warn("orphan teardown failed", "provider_id", ref.ProviderID, "err", err)
+				l.Metrics.VMTeardown.WithLabelValues(string(ref.Provider), "error").Inc()
+				continue
+			}
+			l.Metrics.VMTeardown.WithLabelValues(string(ref.Provider), "ok").Inc()
+			if known {
+				l.Store.AppendEvent(ctx, sess.ID, "orphan_reaped", map[string]any{"provider_id": ref.ProviderID})
+			}
+			l.Log.Info("orphan reaped", "provider_id", ref.ProviderID)
+		}
+	})
+}
+
+// completeTeardown tears the VM down (idempotent) and lands the session
+// in the terminal state (§7.1). Workspace/chat.jsonl sync happens with
+// the storage wiring (W4 packaging) — tracked in the repo README.
+func (l *Loop) completeTeardown(ctx context.Context, sess SessionRow, terminalState string) {
+	vm := parseVMRef(sess.VM)
+	if vm.ProviderID != "" {
+		ref := compute.VMRef{Provider: compute.ProviderName(vm.Provider), ProviderID: vm.ProviderID, Zone: vm.Zone, Region: vm.Region}
+		if err := l.Compute.Teardown(ctx, ref); err != nil && !errIsNotFound(err) {
+			l.Log.Warn("teardown failed; will retry next tick", "session", sess.ID, "err", err)
+			l.Metrics.VMTeardown.WithLabelValues(string(ref.Provider), "error").Inc()
+			return
+		}
+		l.Metrics.VMTeardown.WithLabelValues(string(ref.Provider), "ok").Inc()
+	}
+	ok, err := l.Store.Transition(ctx, sess.ID, []string{StateTearingDown}, terminalState, "")
+	if err == nil && ok {
+		l.Store.AppendEvent(ctx, sess.ID, "teardown_complete", map[string]any{"terminal": terminalState})
+		l.Metrics.SessionTransitions.WithLabelValues(StateTearingDown, terminalState).Inc()
+	}
+}
+
+// failSession lands a session in failed with a reason (§7.1).
+func (l *Loop) failSession(ctx context.Context, sess SessionRow, reason string) {
+	ok, err := l.Store.Transition(ctx, sess.ID, []string{StateScheduled, StateProvisioning, StateBooting, StateRunning, StateIdle}, StateFailed, reason)
+	if err == nil && ok {
+		l.Store.AppendEvent(ctx, sess.ID, "failed", map[string]any{"reason": reason})
+		l.Metrics.SessionTransitions.WithLabelValues(sess.State, StateFailed).Inc()
+		l.Log.Warn("session failed", "session", sess.ID, "reason", reason)
+	}
+}
+
+func (l *Loop) now() time.Time {
+	if l.Now != nil {
+		return l.Now()
+	}
+	return time.Now()
+}
+
+// sessionSize derives the VMSize from the template hint (default
+// family, DefaultVMFamily).
+func sessionSize(sess SessionRow) compute.VMSize {
+	var tpl struct {
+		VM *struct {
+			Family   string `json:"family"`
+			GPUType  string `json:"gpu_type"`
+			GPUCount int    `json:"gpu_count"`
+		} `json:"vm"`
+	}
+	_ = json.Unmarshal(sess.Template, &tpl)
+	family := DefaultVMFamily
+	if tpl.VM != nil && tpl.VM.Family != "" {
+		family = tpl.VM.Family
+	}
+	size := compute.VMSize{Family: family}
+	if tpl.VM != nil {
+		size.GPUType = tpl.VM.GPUType
+		size.GPUCount = tpl.VM.GPUCount
+	}
+	return size
+}
+
+func parseVMRef(vm json.RawMessage) VMRefJSON {
+	var out VMRefJSON
+	if len(vm) > 0 {
+		_ = json.Unmarshal(vm, &out)
+	}
+	return out
+}
+
+// errIsNotFound matches compute.ErrVMNotFound (kept as a helper so tests
+// can script wrapped errors).
+func errIsNotFound(err error) bool {
+	return err != nil && errors.Is(err, compute.ErrVMNotFound)
+}

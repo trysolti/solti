@@ -18,6 +18,9 @@ import (
 	"github.com/solti-oss/solti/api/internal/server"
 	"github.com/solti-oss/solti/internal/config"
 	"github.com/solti-oss/solti/internal/db"
+	"github.com/solti-oss/solti/internal/metrics"
+	"github.com/solti-oss/solti/internal/provider"
+	"github.com/solti-oss/solti/internal/secretsbox"
 )
 
 func main() {
@@ -50,6 +53,19 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("jwt issuer: %w", err)
 	}
 
+	// §12: session env values are sealed at rest with SOLTI_SECRETS_KEY.
+	// The key is not in the §3.1 boot fail-fast list, so an unset key is
+	// a warning: agent-session creation fails closed until it is set.
+	var sealer *secretsbox.Sealer
+	if secretsKey := os.Getenv(cfg.Security.SecretsKeyEnv); secretsKey != "" {
+		sealer, err = secretsbox.New([]byte(secretsKey))
+		if err != nil {
+			return err
+		}
+	} else {
+		logger.Warn("session-secrets key unset; agent-session creation is disabled", "env", cfg.Security.SecretsKeyEnv)
+	}
+
 	pool, err := db.Open(ctx, cfg.Server.DB)
 	if err != nil {
 		return err
@@ -76,9 +92,30 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		logger.Info("bootstrap finished", "status", string(res.Status))
 	}
 
+	// External providers (§3.3/§3.4) for the §7.2 bundle. builtin (the
+	// default) returns nil here — the bundled MinIO/registry:2 wiring is
+	// W4 packaging scope and the bundle omits those parts.
+	storageProv, err := provider.Storage(cfg)
+	if err != nil {
+		return err
+	}
+	registryProv, err := provider.Registry(cfg)
+	if err != nil {
+		return err
+	}
+
+	// §12: Prometheus instrumentation shared by the whole surface.
+	metricsSet := metrics.New()
+
 	// server.New installs the default login throttle (fixed window,
-	// 10 failures/min; Redis token bucket lands in W3).
-	handler := server.New(pool, tokens, auth.NewMemoryCLIAuthStore())
+	// 10 failures/min; Redis token bucket lands in W4).
+	handler := server.New(pool, tokens, auth.NewMemoryCLIAuthStore(),
+		server.WithSealer(sealer),
+		server.WithStorage(storageProv),
+		server.WithRegistry(registryProv),
+		server.WithGatewayWSURL(cfg.Gateway.PublicWSURL),
+		server.WithMetrics(metricsSet),
+	)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,

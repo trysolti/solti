@@ -10,7 +10,10 @@ import (
 
 // JWT contract (solti-oss spec §4): HS256 with SOLTI_JWT_SECRET (the env
 // var name is carried by config; Helm/Compose generate a secret if unset),
-// 15 minute access tokens, 30 day refresh tokens.
+// 15 minute access tokens, 30 day refresh tokens. VM session-scoped
+// tokens (§7.2/§7.3: callback_token, tunnel join token) share the same
+// secret + issuer but carry their own typ so they never cross-verify
+// with access/refresh tokens.
 const (
 	AccessTokenTTL  = 15 * time.Minute
 	RefreshTokenTTL = 30 * 24 * time.Hour
@@ -19,6 +22,8 @@ const (
 	claimTyp       = "typ"
 	typAccess      = "access"
 	typRefresh     = "refresh"
+	typVMCallback  = "vm_callback" // §7.3 outbound-only callbacks
+	typTunnelJoin  = "tunnel_join" // §7.3 worker-side WSS join
 	expectedAud    = "solti"
 	clockSkewDrift = 5 * time.Second
 )
@@ -93,6 +98,36 @@ func (ti *TokenIssuer) VerifyAccess(token string) (string, error) {
 // VerifyRefresh verifies a signed refresh token and returns its subject.
 func (ti *TokenIssuer) VerifyRefresh(token string) (string, error) {
 	return ti.verify(token, typRefresh)
+}
+
+// IssueSessionScoped issues a VM session-scoped token (typ is one of
+// VMCallbackTokenType / TunnelJoinTokenType) whose subject is the
+// agent-session id. Used for the §7.2 bootstrap bundle.
+func (ti *TokenIssuer) IssueSessionScoped(typ, sessionID string, ttl time.Duration) (AccessToken, error) {
+	switch typ {
+	case VMCallbackTokenType, TunnelJoinTokenType:
+	default:
+		return AccessToken{}, fmt.Errorf("auth: session-scoped token type %q not allowed", typ)
+	}
+	return ti.issue(sessionID, typ, ttl)
+}
+
+// Token types for session-scoped VM tokens (exported for the §7.2/§7.3
+// handlers and the future session-gateway).
+const (
+	VMCallbackTokenType = typVMCallback
+	TunnelJoinTokenType = typTunnelJoin
+)
+
+// VerifySessionScoped verifies a session-scoped VM token and returns its
+// subject (the agent-session id).
+func (ti *TokenIssuer) VerifySessionScoped(token, wantTyp string) (string, error) {
+	switch wantTyp {
+	case VMCallbackTokenType, TunnelJoinTokenType:
+	default:
+		return "", ErrBadToken
+	}
+	return ti.verify(token, wantTyp)
 }
 
 func (ti *TokenIssuer) verify(token, wantTyp string) (string, error) {

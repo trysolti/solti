@@ -95,6 +95,18 @@ func (f *FakeProvider) SetState(providerID string, state VMState) {
 	}
 }
 
+// AddVM inserts a fake VM with a FIXED provider id (test seam: the
+// scheduler references provider ids recorded in agent_sessions.vm).
+func (f *FakeProvider) AddVM(providerID string, labels map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.vms[providerID] = &fakeVM{
+		ref:    VMRef{Provider: f.name, ProviderID: providerID},
+		state:  StateRunning,
+		labels: copyLabels(labels),
+	}
+}
+
 // Count reports how many fake VMs exist (test seam).
 func (f *FakeProvider) Count() int {
 	f.mu.Lock()

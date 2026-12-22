@@ -45,6 +45,9 @@ type Config struct {
 type ServerConfig struct {
 	Listen string `yaml:"listen"` // default ":8080"
 	DB     string `yaml:"db"`     // Postgres DSN; env SOLTI_DATABASE_URL
+	// PublicURL is additive beyond §3.1: the API base URL reachable FROM
+	// VMs (baked into the §7.2 user-data payload as SOLTI_API_URL).
+	PublicURL string `yaml:"public_url"`
 }
 
 // DeploymentConfig is the §3.1 deployment block: exactly one cloud
@@ -321,6 +324,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("SOLTI_SERVER_DB"); v != "" {
 		c.Server.DB = v
+	}
+	if v := os.Getenv("SOLTI_SERVER_PUBLIC_URL"); v != "" {
+		c.Server.PublicURL = v
 	}
 	if v := os.Getenv("SOLTI_AUTH_JWT_SECRET_ENV"); v != "" {
 		c.Auth.JWTSecretEnv = v

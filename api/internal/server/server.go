@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,29 +16,86 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/solti-oss/solti/internal/metrics"
+	"github.com/solti-oss/solti/internal/provider/registry"
+	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/solti-oss/solti/internal/vmtoken"
 )
 
-// Server is the W2 HTTP surface of solti-api.
+// Server is the solti-api HTTP surface: auth (§4), the /v1 resource
+// surface (§7.1, §9.3) and the §7.2/§7.3 VM paths.
 type Server struct {
 	pool          *pgxpool.Pool
 	tokens        *auth.TokenIssuer
 	CLI           auth.CLIAuthStore
 	LoginThrottle LoginThrottle
+
+	// VM token store (§7.2); defaults to the Postgres backend over pool.
+	VM *vmtoken.Store
+	// Sealer seals session env values at rest (§12, SOLTI_SECRETS_KEY).
+	// Session creation fails closed when nil.
+	Sealer *secretsbox.Sealer
+	// Registry/Storage are optional external providers (§3.3/§3.4);
+	// builtin equivalents land with W4 packaging. When nil, the §7.2
+	// bundle omits the corresponding parts.
+	Registry registry.RegistryProvider
+	Storage  storage.StorageProvider
+	// GatewayWSURL is the optional public WSS URL in the bundle (§7.2).
+	GatewayWSURL string
+	// Metrics instruments the §12 surface.
+	Metrics *metrics.Set
 }
+
+// Option configures optional server capabilities.
+type Option func(*Server)
+
+// WithSealer sets the session-env sealer (§12).
+func WithSealer(s *secretsbox.Sealer) Option { return func(sv *Server) { sv.Sealer = s } }
+
+// WithRegistry sets the external RegistryProvider for the §7.2 bundle.
+func WithRegistry(r registry.RegistryProvider) Option { return func(sv *Server) { sv.Registry = r } }
+
+// WithStorage sets the external StorageProvider for the §7.2 bundle.
+func WithStorage(st storage.StorageProvider) Option { return func(sv *Server) { sv.Storage = st } }
+
+// WithGatewayWSURL sets the public WSS URL carried in the §7.2 bundle.
+func WithGatewayWSURL(u string) Option { return func(sv *Server) { sv.GatewayWSURL = u } }
+
+// WithMetrics injects the metric set (shared with main).
+func WithMetrics(m *metrics.Set) Option { return func(sv *Server) { sv.Metrics = m } }
 
 // New builds the HTTP server with the default login throttle (§4:
 // rate-limited; the in-process fixed window is the W2 default until the
-// Redis token bucket lands in W3).
-func New(pool *pgxpool.Pool, tokens *auth.TokenIssuer, cli auth.CLIAuthStore) *Server {
-	return &Server{
+// Redis token bucket lands in W4) and the DB-backed VM token store (§7.2).
+func New(pool *pgxpool.Pool, tokens *auth.TokenIssuer, cli auth.CLIAuthStore, opts ...Option) *Server {
+	s := &Server{
 		pool:          pool,
 		tokens:        tokens,
 		CLI:           cli,
 		LoginThrottle: NewFixedWindowThrottle(10, time.Minute),
+		VM:            vmtoken.NewStore(vmtoken.NewPGBackend(pool)),
+		Metrics:       metrics.New(),
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
-// Handler returns the routed http.Handler.
+// statusWriter captures the response status for request metrics.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sw *statusWriter) WriteHeader(code int) {
+	sw.status = code
+	sw.ResponseWriter.WriteHeader(code)
+}
+
+// Handler returns the routed http.Handler, instrumented with §12
+// request counters.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -52,11 +110,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		// Minimal Prometheus text exposition; full metrics land with W3.
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		fmt.Fprintf(w, "# TYPE solti_build_info gauge\nsolti_build_info{component=\"solti-api\"} 1\n")
-	})
+	mux.Handle("GET /metrics", s.Metrics.Handler())
 
 	mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /v1/auth/refresh", s.handleRefresh)
@@ -68,7 +122,33 @@ func (s *Server) Handler() http.Handler {
 
 	// Authenticated /v1 surface.
 	mux.Handle("GET /v1/me/summary", s.requireUser(http.HandlerFunc(s.handleMeSummary)))
-	return mux
+
+	// Agent-session resources (§7.1); JWT user or sk_ key auth (§4).
+	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/agent-sessions", s.requireAuth(s.handleCreateAgentSession))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions", s.requireAuth(s.handleListAgentSessions))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}", s.requireAuth(s.handleGetAgentSession))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/events", s.requireAuth(s.handleSessionEvents))
+	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/cancel", s.requireAuth(s.handleCancelAgentSession))
+
+	// §7.2/§7.3 VM paths (vm-token / callback-token auth, not sk_/JWT).
+	mux.HandleFunc("POST /internal/vm/bootstrap", s.handleVMBootstrap)
+	mux.HandleFunc("POST /internal/vm/start", s.handleVMStart)
+	mux.HandleFunc("POST /internal/vm/heartbeat", s.handleVMHeartbeat)
+	mux.HandleFunc("POST /internal/vm/finish", s.handleVMFinish)
+	mux.HandleFunc("POST /internal/vm/logs", s.handleVMLogs)
+	mux.HandleFunc("POST /internal/vm/metrics", s.handleVMMetrics)
+
+	// §12 request counters around the whole mux (route pattern from the
+	// matched ServeMux pattern).
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		mux.ServeHTTP(sw, r)
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+		s.Metrics.HTTPRequests.WithLabelValues(r.Method, route, strconv.Itoa(sw.status)).Inc()
+	})
 }
 
 // handleLogin verifies email/password (argon2id) and issues the token pair.
