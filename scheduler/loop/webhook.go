@@ -14,10 +14,9 @@ import (
 	"fmt"
 	"net/http"
 	"time"
-)
 
-// webhookSignatureHeader carries the HMAC over the raw body (§9.1).
-const webhookSignatureHeader = "X-Solti-Signature"
+	"github.com/solti-oss/solti/internal/auth"
+)
 
 // webhookRetries is the §9.1 backoff ladder (1s/10s/60s).
 var webhookRetries = []time.Duration{time.Second, 10 * time.Second, 60 * time.Second}
@@ -80,7 +79,7 @@ func (l *Loop) notifyCronWebhook(ctx context.Context, url string, secret []byte,
 			break
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(webhookSignatureHeader, signature)
+		req.Header.Set(auth.WebhookSignatureHeaderName, signature)
 		resp, err := webhookHTTPClient.Do(req)
 		if err == nil {
 			resp.Body.Close()

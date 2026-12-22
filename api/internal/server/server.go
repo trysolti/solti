@@ -36,6 +36,10 @@ type Server struct {
 	// Sealer seals session env values at rest (§12, SOLTI_SECRETS_KEY).
 	// Session creation fails closed when nil.
 	Sealer *secretsbox.Sealer
+	// signingSecret is the shared §4 JWT secret used to verify the
+	// gateway's §9.1 tunnel auto-dispatch lookups (HMAC over the raw
+	// body, X-Solti-Gateway-Signature). nil = dispatch lookups rejected.
+	signingSecret []byte
 	// Registry/Storage are optional external providers (§3.3/§3.4);
 	// builtin equivalents land with W4 packaging. When nil, the §7.2
 	// bundle omits the corresponding parts.
@@ -55,6 +59,10 @@ type Option func(*Server)
 
 // WithSealer sets the session-env sealer (§12).
 func WithSealer(s *secretsbox.Sealer) Option { return func(sv *Server) { sv.Sealer = s } }
+
+// WithSigningSecret sets the shared §4 secret used to verify the
+// gateway's §9.1 tunnel-dispatch lookups (HMAC, X-Solti-Gateway-Signature).
+func WithSigningSecret(secret []byte) Option { return func(sv *Server) { sv.signingSecret = secret } }
 
 // WithRegistry sets the external RegistryProvider for the §7.2 bundle.
 func WithRegistry(r registry.RegistryProvider) Option { return func(sv *Server) { sv.Registry = r } }
@@ -146,6 +154,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}", s.requireAuth(s.handleGetAgentSession))
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/events", s.requireAuth(s.handleSessionEvents))
 	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/cancel", s.requireAuth(s.handleCancelAgentSession))
+
+	// Cron agent-session resources (§9.3); same auth surface.
+	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions", s.requireAuth(s.handleCreateCronSession))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions", s.requireAuth(s.handleListCronSessions))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}", s.requireAuth(s.handleGetCronSession))
+	mux.Handle("PATCH /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}", s.requireAuth(s.handlePatchCronSession))
+	mux.Handle("DELETE /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}", s.requireAuth(s.handleDeleteCronSession))
+	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/trigger", s.requireAuth(s.handleTriggerCronSession))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs", s.requireAuth(s.handleListCronRuns))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs/{runID}", s.requireAuth(s.handleGetCronRun))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs/{runID}/transcript", s.requireAuth(s.handleCronRunTranscript))
+
+	// §9.1 prompt auto-dispatch lookup (the session-gateway calls this
+	// when a worker attaches to a tunnel; HMAC-signed, not sk_/JWT).
+	mux.HandleFunc("POST /internal/tunnel/dispatch", s.handleTunnelDispatch)
 
 	// §7.2/§7.3 VM paths (vm-token / callback-token auth, not sk_/JWT).
 	mux.HandleFunc("POST /internal/vm/bootstrap", s.handleVMBootstrap)

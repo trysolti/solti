@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/solti-oss/solti/internal/cronsched"
 	"github.com/solti-oss/solti/internal/provider/storage"
 	"github.com/solti-oss/solti/internal/vmtoken"
 )
@@ -42,9 +43,12 @@ type bootstrapRequest struct {
 
 // BootstrapBundle is the §7.2 step-3 response.
 type BootstrapBundle struct {
-	Session       json.RawMessage `json:"session,omitempty"` // image ref, prompt/env/secrets, timeout
-	WorkspacePut  string          `json:"workspace_put_url,omitempty"`
-	WorkspaceGet  string          `json:"workspace_get_url,omitempty"`
+	Session      json.RawMessage `json:"session,omitempty"` // image ref, prompt/env/secrets, timeout
+	WorkspacePut string          `json:"workspace_put_url,omitempty"`
+	WorkspaceGet string          `json:"workspace_get_url,omitempty"`
+	// ChatLogPut is the presigned chat.jsonl PUT (§7.1 transcript sync:
+	// cron runs upload at cron-runs/{runId}/chat.jsonl, §9.1).
+	ChatLogPut    string          `json:"chat_log_put_url,omitempty"`
 	RegistryCreds json.RawMessage `json:"registry_pull_creds,omitempty"`
 	Tunnel        json.RawMessage `json:"tunnel,omitempty"` // join token (+wss url when configured)
 	CallbackToken string          `json:"callback_token"`   // §7.3 outbound callbacks
@@ -158,8 +162,22 @@ func (s *Server) handleVMBootstrap(w http.ResponseWriter, r *http.Request) {
 // presigned workspace URLs, tunnel join token, callback token, cost
 // estimate. Optional parts are omitted when the corresponding provider
 // is not configured (builtin storage/registry land with W4 packaging).
+// Cron-linked sessions (§9.1) get the prompt STRIPPED from the bundle
+// (dispatch happens on tunnel connect via the gateway, not at spawn)
+// and a chat.jsonl presigned PUT at the §9.1 transcript path; plain
+// sessions get the chat.jsonl PUT under the session prefix.
 func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundle {
-	bundle := &BootstrapBundle{Session: sess.Template, CostEstimate: sess.CostEstimate}
+	sessionPayload := sess.Template
+	transcriptKey := sess.ID + "/chat.jsonl"
+	if refs, cronLinked := cronsched.ParseCronRefs(sess.Template); cronLinked {
+		stripped, err := cronsched.StripPrompt(sess.Template)
+		if err == nil {
+			sessionPayload = stripped
+		}
+		// §9.1 transcript layout (survives ephemeral workspace cleanup).
+		transcriptKey = cronsched.CronTranscriptKey(refs.RunID)
+	}
+	bundle := &BootstrapBundle{Session: sessionPayload, CostEstimate: sess.CostEstimate}
 
 	callback, err := s.tokens.IssueSessionScoped(auth.VMCallbackTokenType, sess.ID, callbackTokenTTL)
 	if err != nil {
@@ -199,6 +217,9 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundl
 			}
 			if get, err := s.Storage.PresignGet(ctx, stLoc, key, workspacePresignTTL); err == nil {
 				bundle.WorkspaceGet = get
+			}
+			if put, err := s.Storage.PresignPut(ctx, stLoc, loc.Prefix+"/"+transcriptKey, workspacePresignTTL); err == nil {
+				bundle.ChatLogPut = put
 			}
 		}
 	}

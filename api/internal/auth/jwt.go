@@ -36,3 +36,11 @@ const (
 	VMCallbackTokenType = coreauth.VMCallbackTokenType
 	TunnelJoinTokenType = coreauth.TunnelJoinTokenType
 )
+
+// Payload signature helpers (§9: gateway dispatch lookups + cron
+// completion webhooks) and the webhook secret mint.
+var (
+	SignPayload            = coreauth.SignPayload
+	VerifyPayloadSignature = coreauth.VerifyPayloadSignature
+	MintWebhookSecret      = coreauth.MintWebhookSecret
+)
