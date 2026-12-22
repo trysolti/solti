@@ -20,7 +20,14 @@
 #      heartbeat → finish → immediate teardown + workspace sync
 #      (transcript survives ephemeral cleanup, volume objects + row
 #      deleted) → completion webhook captured with a verified HMAC
-#   6. teardown: k3d cluster delete (no leftover containers/clusters)
+#   6. G-VMLOOP proof (change 003 item 5): the fake provider delivers
+#      the §7.2 user-data payload to the sink (SOLTI_FAKE_SINK_URL); the
+#      harness extracts the one-time token and runs a fakevm pod whose
+#      REAL soltivm-init performs the one-time bootstrap pull (identity
+#      binding vs the recorded provider id), connects the §7.3 tunnel,
+#      runs a turn, uploads chat.jsonl, and posts finish — the scheduler
+#      completes teardown; transcript events prove the full §7.1 loop
+#   7. teardown: k3d cluster delete (no leftover containers/clusters)
 #
 # Usage: bash tools/k3s-e2e.sh [--keep]  (--keep leaves the cluster for
 # inspection; the default tears everything down.)
@@ -83,10 +90,12 @@ for c in "api/solti-api" "scheduler/solti-scheduler" "session-gateway/solti-sess
 done
 docker build -q -t solti-wsprobe:$TAG -f "$ROOT/tools/wsprobe/Dockerfile" "$ROOT" >/dev/null
 docker build -q -t solti-webhooksink:$TAG -f "$ROOT/tools/webhooksink/Dockerfile" "$ROOT" >/dev/null
+docker build -q -t solti-fakevm:$TAG -f "$ROOT/tools/fakevm/Dockerfile" "$ROOT" >/dev/null
 log "importing images into $CLUSTER"
 k3d image import \
   "solti-api:$TAG" "solti-scheduler:$TAG" "solti-session-gateway:$TAG" \
   "solti-dashboard:$TAG" "solti-wsprobe:$TAG" "solti-webhooksink:$TAG" \
+  "solti-fakevm:$TAG" \
   -c "$CLUSTER" >/dev/null
 
 # --- 3. install -----------------------------------------------------------------
@@ -476,9 +485,100 @@ skipped=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions
   -H 'Host: solti.local' -H "Authorization: Bearer $access" | python3 -c 'import json,sys; print(json.load(sys.stdin)["skipped_count"])')
 log "cron definition skipped_count=$skipped (forbid skips while the run was active, if any)"
 
-kubectl -n "$NS" delete pod webhooksink cronproof curl-transcript --ignore-not-found >/dev/null 2>&1 || true
+# --- 8. fake-VM agent loop (change 003 item 5: §7.1 full loop on k3s) ---
+
+log "fake-VM agent loop: reset the sink; deliver user-data via SOLTI_FAKE_SINK_URL"
+# Stage 7 closed the sink port-forward after the webhook check — re-open
+# it (the webhooksink pod itself is still alive).
+kubectl -n "$NS" port-forward pod/webhooksink 18092:8092 >/dev/null 2>&1 &
+SINK_PF2_PID=$!
+PF_PIDS="$PF_PIDS $SINK_PF2_PID"
+SINK_PF2_KILL() { kill "$SINK_PF2_PID" 2>/dev/null || true; }
+for i in $(seq 1 20); do curl -fsS -o /dev/null "http://127.0.0.1:18092/healthz" 2>/dev/null && break; sleep 1; done
+curl -fsS -X POST "http://127.0.0.1:18092/_reset" >/dev/null
+kubectl -n "$NS" set env "deploy/$RELEASE-scheduler" "SOLTI_FAKE_SINK_URL=http://$SINK_IP:8092/fakevm" >/dev/null
+kubectl -n "$NS" rollout status "deploy/$RELEASE-scheduler" --timeout=180s >/dev/null
+
+log "creating the probe agent session (fake provider provisions; user-data lands on the sink)"
+vm_sess=$(curl -fsS -X POST "$DASH/v1/orgs/$org_id/projects/$proj_id/agent-sessions" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access" -H 'Content-Type: application/json' \
+  -d '{"prompt":"G-VM-LOOP probe","image":"alpine:3.20","env":{},"timeout_seconds":600}')
+vm_sess_id=$(printf '%s' "$vm_sess" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+[ -n "$vm_sess_id" ] || fail "vm-loop session create failed: $vm_sess"
+
+capture=""
+deadline=$((SECONDS + 120))
+while [ $SECONDS -lt $deadline ]; do
+  capture=$(curl -fsS "http://127.0.0.1:18092/_requests" 2>/dev/null | python3 -c '
+import json,sys
+reqs = json.load(sys.stdin)
+want = "'"$vm_sess_id"'"
+hits = [r for r in reqs if r.get("path") == "/fakevm" and json.loads(r["body"]).get("session_id") == want]
+print(hits[0]["body"] if hits else "")' 2>/dev/null || true)
+  [ -n "$capture" ] && break
+  sleep 3
+done
+[ -n "$capture" ] || fail "user-data sink capture never arrived for session $vm_sess_id"
+log "PASS: fake provider delivered the §7.2 user-data payload to the sink"
+
+# Extract the §7.2 secrets from the delivered user-data (exactly what a
+# real cloud places in VM metadata) + the recorded provider id.
+eval "$(printf '%s' "$capture" | python3 "$ROOT/tools/fakevm/extract-ud.py" "$capture")"
+PROVIDER_ID=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/agent-sessions/$vm_sess_id" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access" | python3 -c 'import json,sys; print(json.load(sys.stdin)["vm"]["provider_id"])')
+[ -n "${VM_TOKEN:-}" ] && [ -n "$PROVIDER_ID" ] || fail "user-data extraction failed (token/provider id)"
+log "fake VM identity: $PROVIDER_ID"
+
+log "running the fakevm pod: soltivm-init bootstrap pull → tunnel → turn → chat upload → finish"
+kubectl -n "$NS" delete pod fakevm --ignore-not-found >/dev/null 2>&1 || true
+kubectl -n "$NS" run fakevm --restart=Never \
+  --image="solti-fakevm:$TAG" --image-pull-policy=Never \
+  --env="SOLTI_VM_TOKEN=$VM_TOKEN" \
+  --env="SOLTI_PROVIDER_VM_ID=$PROVIDER_ID" \
+  --annotations="" -- \
+  -api "http://$API_SVC" -gateway "ws://$GW_SVC/tunnel" -vm-id "$PROVIDER_ID" \
+  -bundle-out /tmp/solti/bundle.json -timeout 3m >/dev/null
+phase=""
+deadline=$((SECONDS + 240))
+while [ $SECONDS -lt $deadline ]; do
+  phase=$(kubectl -n "$NS" get pod fakevm -o jsonpath='{.status.phase}' 2>/dev/null || echo "")
+  case "$phase" in Succeeded|Failed) break ;; esac
+  sleep 3
+done
+fakevm_logs=$(kubectl -n "$NS" logs fakevm 2>/dev/null || true)
+kubectl -n "$NS" delete pod fakevm --ignore-not-found >/dev/null 2>&1 || true
+[ "$phase" = "Succeeded" ] || fail "fakevm pod = $phase (logs: $fakevm_logs)"
+printf '%s\n' "$fakevm_logs" | grep -q "bootstrap bundle received" || fail "soltivm-init pull did not complete (logs: $fakevm_logs)"
+printf '%s\n' "$fakevm_logs" | grep -q "chat.jsonl uploaded" || fail "chat.jsonl upload did not complete (logs: $fakevm_logs)"
+printf '%s\n' "$fakevm_logs" | grep -q "PASS: fakevm agent loop" || fail "fakevm loop did not PASS (logs: $fakevm_logs)"
+log "PASS: soltivm-init one-time pull + §7.2 identity binding + tunnel + chat upload + finish"
+
+log "waiting for the scheduler to land the run (finish → tearing_down → teardown → completed)"
+deadline=$((SECONDS + 120))
+vm_state=""
+while [ $SECONDS -lt $deadline ]; do
+  vm_state=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/agent-sessions/$vm_sess_id" \
+    -H 'Host: solti.local' -H "Authorization: Bearer $access" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+  [ "$vm_state" = "completed" ] && break
+  sleep 3
+done
+[ "$vm_state" = "completed" ] || fail "vm-loop session state = $vm_state (wanted completed)"
+log "PASS: post-turn teardown completed the §7.1 loop"
+
+log "verifying the transcript events (bootstrap binding + callbacks)"
+events=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/agent-sessions/$vm_sess_id/events" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access")
+printf '%s' "$events" | grep -q '"vm_bootstrap"' || fail "no vm_bootstrap event (identity binding never happened)"
+printf '%s' "$events" | grep -q '"vm_running"' || fail "no vm_running/start callback event"
+printf '%s' "$events" | grep -q '"finish"' || fail "no finish callback event"
+log "PASS: §7.2/§7.3 transcript events recorded"
+
+kubectl -n "$NS" set env "deploy/$RELEASE-scheduler" "SOLTI_FAKE_SINK_URL-" >/dev/null 2>&1 || true
+SINK_PF2_KILL
+
+kubectl -n "$NS" delete pod webhooksink cronproof curl-transcript fakevm --ignore-not-found >/dev/null 2>&1 || true
 PF_KILL
 SINK_PF_KILL
 trap - EXIT
 
-log "ALL G-PACK + G-CRON PROOFS PASS"
+log "ALL G-PACK + G-CRON + G-VMLOOP PROOFS PASS"

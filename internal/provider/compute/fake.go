@@ -1,8 +1,12 @@
 package compute
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -22,6 +26,13 @@ type FakeProvider struct {
 	// FailTeardown, when non-nil, makes Teardown return it (scripted
 	// error path).
 	FailTeardown error
+	// SinkURL is the e2e fake-VM hook (fake-VM agent loop on k3s): when
+	// set, Provision POSTs the recorded spec (incl. the §7.2 user-data
+	// payload with the one-time token) to this URL — a fake VM "receives"
+	// its user-data the way a real cloud delivers it, and the harness
+	// drives soltivm-init from the capture. Empty (the default, and the
+	// production default) = no sink traffic; never set outside e2e.
+	SinkURL string
 }
 
 type fakeVM struct {
@@ -56,7 +67,42 @@ func (f *FakeProvider) Provision(_ context.Context, spec VMSpec) (VMRef, error) 
 	id := fmt.Sprintf("fake-%s-%d", f.name, f.seq)
 	ref := VMRef{Provider: f.name, ProviderID: id, Zone: spec.Zone, Region: spec.Region}
 	f.vms[id] = &fakeVM{ref: ref, state: StateProvisioning, labels: copyLabels(spec.Labels), createdAt: time.Now()}
+	sink := f.SinkURL
+	f.mu.Unlock()
+	if sink != "" {
+		f.deliverUserData(sink, id, spec)
+	}
+	f.mu.Lock()
 	return ref, nil
+}
+
+// deliverUserData POSTs the recorded spec to the e2e sink (best-effort,
+// logged on failure — a sink hiccup must not fail provisioning).
+func (f *FakeProvider) deliverUserData(sink, providerID string, spec VMSpec) {
+	body, err := json.Marshal(map[string]any{
+		"provider_id": providerID,
+		"session_id":  spec.SessionID,
+		"name":        spec.Name,
+		"user_data":   string(spec.UserData),
+	})
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, sink, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("fake-provider: user-data sink %s unreachable: %v", sink, err)
+		return
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		log.Printf("fake-provider: user-data sink %s answered HTTP %d", sink, resp.StatusCode)
+	}
 }
 
 // Status reports the recorded state; unknown VMs yield ErrVMNotFound.

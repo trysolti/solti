@@ -7,6 +7,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/solti-oss/solti/internal/config"
 	"github.com/solti-oss/solti/internal/provider/aws"
@@ -49,7 +50,12 @@ func Compute(cfg *config.Config) (compute.ComputeProvider, error) {
 	case "azure":
 		return azure.NewCompute(cfg.Deployment.ProjectID, cfg.Deployment.VM.AzureResourceGroup, cfg.Deployment.Region, cfg.Deployment.VM.SubnetID)
 	case "fake":
-		return compute.NewFakeProvider(compute.ProviderName("fake")), nil
+		fp := compute.NewFakeProvider(compute.ProviderName("fake"))
+		// E2e fake-VM hook (fake-VM agent loop): SOLTI_FAKE_SINK_URL makes
+		// every provision deliver its user-data to the harness's capture
+		// sink. Never set in production deployments.
+		fp.SinkURL = os.Getenv("SOLTI_FAKE_SINK_URL")
+		return fp, nil
 	default:
 		return nil, fmt.Errorf("provider: deployment.cloud is required to build the ComputeProvider")
 	}
