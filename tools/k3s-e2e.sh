@@ -367,8 +367,14 @@ done
 log "PASS: cron run $cron_run → completed (immediate post-turn teardown)"
 
 log "workspace sync verification: transcript survives, ephemeral workspace deleted"
-tr_body=$(curl -fsSL "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs/$cron_run/transcript" \
+# Fresh 302 → presigned Location → fetch INSIDE the cluster (the
+# presigned host only resolves there; the signature covers the Host).
+tr_loc2=$(curl -fsS -o /dev/null -w '%{redirect_url}' \
+  "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs/$cron_run/transcript" \
   -H 'Host: solti.local' -H "Authorization: Bearer $access")
+tr_body=$(kubectl -n "$NS" run curl-transcript --rm -i --restart=Never \
+  --image=curlimages/curl:8.10.1 --image-pull-policy=IfNotPresent -- \
+  -fsSL "$tr_loc2")
 [ "$tr_body" = "$CHAT_BODY" ] || fail "transcript round-trip mismatch: $tr_body"
 log "PASS: transcript survived the ephemeral cleanup (§9.1 layout)"
 ws_code=$(curl -s -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:s3" --user "$STORE_ACCESS:$STORE_SECRET" \
