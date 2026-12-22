@@ -23,6 +23,10 @@ func main() {
 	switch os.Args[1] {
 	case "login":
 		cmdLogin(os.Args[2:])
+	case "logout":
+		cmdLogout()
+	case "cron":
+		cmdCron(os.Args[2:])
 	case "bake-image":
 		cmdBakeImage(os.Args[2:])
 	case "version":
@@ -40,7 +44,29 @@ func usage() {
 	fmt.Print(`solti — Solti Scheduler CLI
 
 Usage:
-  solti login [--api-url URL]   Log in via browser (PKCE loopback)
+  solti login [--api-url URL]   Log in via browser (PKCE loopback; tokens
+                                go to the OS keychain, 0600-file fallback)
+  solti logout                  Remove stored credentials (keychain + file)
+  solti cron add                Create a cron agent session (§9.3)
+      --name NAME               Definition name (required)
+      --schedule CRON           5-field cron expression (required)
+      --tz TZ                   IANA timezone (default UTC)
+      --prompt TEXT             Session prompt (required)
+      --image REF               Worker image ref
+      --timeout SECONDS         Session timeout (default 3600)
+      --policy P                forbid|allow|replace (default forbid)
+      --workspace MODE          ephemeral|persistent (default ephemeral)
+      --webhook URL             Completion webhook
+      --env key=value           Session env (repeatable)
+  solti cron list               List the project's cron sessions
+  solti cron show ID            Show one cron session
+  solti cron rm ID              Delete (disable + cancel active runs)
+  solti cron pause ID           Pause the schedule
+  solti cron resume ID          Resume the schedule
+  solti cron trigger ID         Trigger a run now (§9.1 policies)
+  solti cron runs ID            List a cron session's runs
+      [--org ID] [--project ID] Scope overrides (default: first org/project)
+      [--json]                  Raw JSON output
   solti bake-image              Bake the worker VM image via packer (§7.4)
       --cloud gcp|aws|azure     Target cloud (default: deployment.cloud)
       --region REGION           Bake region (default: deployment.region)
@@ -73,6 +99,35 @@ func cmdBakeImage(args []string) {
 	fmt.Printf("image baked: %s\n", ref)
 	if opts.Pin {
 		fmt.Println("image pinned (see ~/.solti/image-pin.json)")
+	}
+}
+
+func cmdLogout() {
+	path, err := solticli.CredentialsPath()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "solti logout: %v\n", err)
+		os.Exit(1)
+	}
+	if err := solticli.RemoveCredentials(path); err != nil {
+		if os.IsNotExist(err) {
+			fmt.Println("Not logged in.")
+			return
+		}
+		fmt.Fprintf(os.Stderr, "solti logout: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Logged out (keychain entry and credential file removed).")
+}
+
+func cmdCron(args []string) {
+	opts, err := solticli.ParseCronArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "solti cron: %v\n", err)
+		os.Exit(2)
+	}
+	if err := solticli.RunCron(context.Background(), opts); err != nil {
+		fmt.Fprintf(os.Stderr, "solti cron %s: %v\n", opts.Sub, err)
+		os.Exit(1)
 	}
 }
 

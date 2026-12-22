@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # live-e2e-aws.sh — capped authorized live e2e (change 003 §2 solti
-# item 2, per plan: "Live e2e ONLY for AWS and ONLY if ambient AWS
+# item 2 (change 003): live e2e ONLY for AWS and ONLY if ambient AWS
 # creds permit a spot VM round-trip with verified teardown, capped
 # <$0.05"):
 #

@@ -203,14 +203,17 @@ func defaultOpenBrowser(authorizeURL string) error {
 	return err
 }
 
-// Credentials is the on-disk credential store (spec: OS keychain; the
-// file store with mode 0600 is the W2 default — keychain wiring lands
-// with the W3 CLI pass).
+// Credentials is the credential store (spec §4: OS keychain). When
+// Keychain is true the tokens live in the OS keychain (service
+// "solti-cli", account = API URL) and the 0600 file carries only the
+// pointer; Keychain=false means the tokens are IN the file (fallback
+// platforms without keychain backends).
 type Credentials struct {
 	APIURL       string `json:"api_url"`
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
+	AccessToken  string `json:"access_token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
 	ExpiresAt    string `json:"expires_at,omitempty"`
+	Keychain     bool   `json:"keychain,omitempty"`
 }
 
 // CredentialsPath resolves ~/.solti/credentials.json.
@@ -220,19 +223,4 @@ func CredentialsPath() (string, error) {
 		return "", fmt.Errorf("solti login: resolve home dir: %w", err)
 	}
 	return filepath.Join(home, ".solti", "credentials.json"), nil
-}
-
-// SaveCredentials writes credentials with mode 0600.
-func SaveCredentials(path string, creds Credentials) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("solti login: create config dir: %w", err)
-	}
-	body, err := json.MarshalIndent(creds, "", "  ")
-	if err != nil {
-		return fmt.Errorf("solti login: marshal credentials: %w", err)
-	}
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		return fmt.Errorf("solti login: write credentials: %w", err)
-	}
-	return nil
 }

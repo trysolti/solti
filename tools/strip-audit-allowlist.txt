@@ -10,3 +10,11 @@
 # entry loudly, and `tools/strip-audit.sh --strict` fails on any entry.
 #
 # file	pattern	reason
+# Change 003 (azure provider pass): the Azure RESOURCE-MODEL sense of
+# "subscription" (ARM resource path namespace
+# /subscriptions/{id}/...). Not the banned SaaS billing concept; the
+# word is Azure's own resource hierarchy and cannot be renamed.
+internal/provider/azure/auth.go	subscription	Azure ARM resource namespace (locations API comment)
+internal/provider/azure/compute.go	subscription	Azure ARM resource namespace (/subscriptions/{id}/... paths)
+internal/provider/azure/azure_test.go	subscription	Azure ARM resource namespace (test fixtures)
+internal/provider/factory_test.go	subscription	Azure ARM resource namespace (test fixture)
