@@ -9,6 +9,8 @@ import (
 	"fmt"
 
 	"github.com/solti-oss/solti/internal/config"
+	"github.com/solti-oss/solti/internal/provider/aws"
+	"github.com/solti-oss/solti/internal/provider/azure"
 	"github.com/solti-oss/solti/internal/provider/compute"
 	"github.com/solti-oss/solti/internal/provider/gcp"
 	"github.com/solti-oss/solti/internal/provider/oci"
@@ -33,16 +35,19 @@ type RegistryDeps struct {
 	Password  string
 }
 
-// Compute builds the single-cloud ComputeProvider (§3.2). aws/azure are
-// contract-test placeholders (G-PROV: gcp live; aws/azure via fakes).
-// "fake" selects the scriptable FakeProvider — e2e/test deployments
-// only (the k3s G-PACK harness runs it; never a production cloud).
+// Compute builds the single-cloud ComputeProvider (§3.2). aws/azure
+// are real implementations over ambient host identity (EC2 Query API /
+// ARM REST; decision B-3 — no stored cloud keys). "fake" selects the
+// scriptable FakeProvider — e2e/test deployments only (the k3s G-PACK
+// harness runs it; never a production cloud).
 func Compute(cfg *config.Config) (compute.ComputeProvider, error) {
 	switch cfg.Deployment.Cloud {
 	case "gcp":
 		return gcp.NewCompute(cfg.Deployment.ProjectID)
-	case "aws", "azure":
-		return compute.NewNotImplemented(compute.ProviderName(cfg.Deployment.Cloud)), nil
+	case "aws":
+		return aws.NewCompute(context.Background(), cfg.Deployment.Region)
+	case "azure":
+		return azure.NewCompute(cfg.Deployment.ProjectID, cfg.Deployment.VM.AzureResourceGroup, cfg.Deployment.Region, cfg.Deployment.VM.SubnetID)
 	case "fake":
 		return compute.NewFakeProvider(compute.ProviderName("fake")), nil
 	default:
@@ -75,6 +80,35 @@ func Storage(cfg *config.Config, deps StorageDeps) (storage.StorageProvider, err
 		})
 	case "gcs":
 		return gcp.NewStorage(cfg.Deployment.ProjectID, cfg.Storage.Prefix)
+	case "s3":
+		// Native AWS S3 (§3.3): virtual-host addressing against the
+		// regional endpoint, ambient credentials (env / shared config /
+		// IRSA / instance profile — never static stored keys), session
+		// tokens signed as X-Amz-Security-Token.
+		creds, err := aws.ResolveCredentials(context.Background())
+		if err != nil {
+			return nil, fmt.Errorf("provider: s3 storage requires ambient AWS credentials: %w", err)
+		}
+		endpoint := cfg.Storage.Endpoint
+		if endpoint == "" {
+			region := cfg.Deployment.Region
+			if region == "" {
+				region = "us-east-1"
+			}
+			endpoint = fmt.Sprintf("https://s3.%s.amazonaws.com", region)
+		}
+		return s3compat.New(s3compat.Config{
+			Endpoint:     endpoint,
+			Bucket:       cfg.Storage.Bucket,
+			Prefix:       cfg.Storage.Prefix,
+			AccessKey:    creds.AccessKeyID,
+			SecretKey:    creds.SecretKey,
+			SessionToken: creds.SessionToken,
+			VirtualHost:  true,
+			Region:       cfg.Deployment.Region,
+		})
+	case "azblob":
+		return azure.NewStorage(cfg.Storage.Endpoint, cfg.Storage.Bucket, cfg.Storage.Prefix, azure.NewTokenProvider())
 	case "s3compat":
 		if deps.AccessKey == "" || deps.SecretKey == "" {
 			return nil, fmt.Errorf("provider: external s3compat storage requires SOLTI_STORAGE_ACCESS_KEY / SOLTI_STORAGE_SECRET_KEY")
@@ -87,8 +121,6 @@ func Storage(cfg *config.Config, deps StorageDeps) (storage.StorageProvider, err
 			SecretKey: deps.SecretKey,
 			Region:    cfg.Deployment.Region,
 		})
-	case "s3", "azblob":
-		return nil, fmt.Errorf("provider: storage.provider %q requires its native provider pass (use builtin or s3compat today)", cfg.Storage.Provider)
 	default:
 		return nil, fmt.Errorf("provider: unknown storage.provider %q", cfg.Storage.Provider)
 	}
@@ -130,10 +162,12 @@ func Baker(cfg *config.Config) (compute.ImageBaker, error) {
 	switch cfg.Deployment.Cloud {
 	case "gcp":
 		return &gcp.Baker{ProjectID: cfg.Deployment.ProjectID}, nil
+	case "aws":
+		return &aws.Baker{}, nil
+	case "azure":
+		return &azure.Baker{}, nil
 	case "fake":
 		return compute.FakeBaker{}, nil // stock-image resolution faked (G-PACK harness)
-	case "aws", "azure":
-		return nil, fmt.Errorf("provider: bake-image for %s lands with its provider pass", cfg.Deployment.Cloud)
 	default:
 		return nil, fmt.Errorf("provider: deployment.cloud is required to build the ImageBaker")
 	}

@@ -72,6 +72,14 @@ type VMConfig struct {
 	DiskGB      int    `yaml:"disk_gb"`
 	// Spot is *bool so unset keeps the §3.1 default (true).
 	Spot *bool `yaml:"spot"`
+	// SubnetID is additive beyond §3.1 (the spec's schema has no such
+	// key): the Azure deployment's subnet resource ID — per-session NICs
+	// attach here (the provider creates no VNet/NSG; default-deny inbound
+	// stays the operator's). Required for azure (boot fail-fast).
+	SubnetID string `yaml:"subnet_id"`
+	// AzureResourceGroup is additive beyond §3.1: the resource group
+	// scoping Azure VM/NIC resources. Required for azure (boot fail-fast).
+	AzureResourceGroup string `yaml:"azure_resource_group"`
 }
 
 // ImageMode values for deployment.vm.image (§7.4).
@@ -241,6 +249,14 @@ func (c *Config) Validate() error {
 		if c.Deployment.ProjectID == "" {
 			return fmt.Errorf("config: deployment.project_id is required when deployment.cloud is set")
 		}
+		if c.Deployment.Cloud == "azure" {
+			if c.Deployment.VM.SubnetID == "" {
+				return fmt.Errorf("config: deployment.vm.subnet_id is required when deployment.cloud is azure (per-session NICs attach to the deployment's subnet; no VNet/NSG is created)")
+			}
+			if c.Deployment.VM.AzureResourceGroup == "" {
+				return fmt.Errorf("config: deployment.vm.azure_resource_group is required when deployment.cloud is azure")
+			}
+		}
 		switch c.Deployment.VM.Image {
 		case ImageModeBaked, ImageModeStock:
 		default:
@@ -387,6 +403,12 @@ func (c *Config) applyEnvOverrides() {
 	if os.Getenv("SOLTI_DEPLOYMENT_VM_SPOT") != "" {
 		v := truthy(os.Getenv("SOLTI_DEPLOYMENT_VM_SPOT"))
 		c.Deployment.VM.Spot = &v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_SUBNET_ID"); v != "" {
+		c.Deployment.VM.SubnetID = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_AZURE_RESOURCE_GROUP"); v != "" {
+		c.Deployment.VM.AzureResourceGroup = v
 	}
 	if v := os.Getenv("SOLTI_STORAGE_PROVIDER"); v != "" {
 		c.Storage.Provider = v
