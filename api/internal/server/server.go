@@ -43,6 +43,9 @@ type Server struct {
 	Storage  storage.StorageProvider
 	// GatewayWSURL is the optional public WSS URL in the bundle (§7.2).
 	GatewayWSURL string
+	// registryProxy is the optional builtin-registry /v2/ pull proxy
+	// (§3.4, WithRegistryProxy).
+	registryProxy *RegistryProxy
 	// Metrics instruments the §12 surface.
 	Metrics *metrics.Set
 }
@@ -69,6 +72,11 @@ func WithMetrics(m *metrics.Set) Option { return func(sv *Server) { sv.Metrics =
 // in-process fixed window; main installs the Redis token bucket when
 // SOLTI_REDIS_ADDR is configured).
 func WithLoginThrottle(t LoginThrottle) Option { return func(sv *Server) { sv.LoginThrottle = t } }
+
+// WithRegistryProxy mounts the builtin-registry /v2/ pull proxy (§3.4:
+// blob pulls proxied over the API's own domain; the proxy enforces the
+// generated pull credentials before forwarding).
+func WithRegistryProxy(rp *RegistryProxy) Option { return func(sv *Server) { sv.registryProxy = rp } }
 
 // New builds the HTTP server with the default login throttle (§4:
 // rate-limited; the in-process fixed window is the W2 default until the
@@ -116,6 +124,10 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 	mux.Handle("GET /metrics", s.Metrics.Handler())
+	// §3.4 builtin pull proxy (nil = no builtin registry configured).
+	if s.registryProxy != nil {
+		mux.Handle("/v2/", s.registryProxy.Handler())
+	}
 
 	mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /v1/auth/refresh", s.handleRefresh)

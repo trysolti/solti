@@ -93,14 +93,23 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 		logger.Info("bootstrap finished", "status", string(res.Status))
 	}
 
-	// External providers (§3.3/§3.4) for the §7.2 bundle. builtin (the
-	// default) returns nil here — the bundled MinIO/registry:2 wiring is
-	// W4 packaging scope and the bundle omits those parts.
-	storageProv, err := provider.Storage(cfg)
+	// External providers (§3.3/§3.4) for the §7.2 bundle. builtin = the
+	// bundled MinIO (s3compat) and registry:2 (oci via the API's /v2/
+	// pull proxy) — wired when their endpoints/credentials are
+	// configured (compose/helm); a bare dev run keeps nil providers and
+	// the bundle omits those parts.
+	storageProv, err := provider.Storage(cfg, provider.StorageDeps{
+		AccessKey: os.Getenv("SOLTI_STORAGE_ACCESS_KEY"),
+		SecretKey: os.Getenv("SOLTI_STORAGE_SECRET_KEY"),
+	})
 	if err != nil {
 		return err
 	}
-	registryProv, err := provider.Registry(cfg)
+	registryProv, err := provider.Registry(cfg, provider.RegistryDeps{
+		PublicURL: cfg.Server.PublicURL,
+		Username:  os.Getenv("SOLTI_REGISTRY_USERNAME"),
+		Password:  os.Getenv("SOLTI_REGISTRY_PASSWORD"),
+	})
 	if err != nil {
 		return err
 	}
@@ -129,6 +138,16 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	}
 	if rdb.Enabled() {
 		opts = append(opts, server.WithLoginThrottle(server.NewRedisThrottle(rdb, 10, time.Minute)))
+	}
+	// §3.4 builtin pull proxy: /v2/* → internal registry:2 (creds
+	// enforced at the proxy; the internal registry is never exposed).
+	if cfg.Registry.Endpoint != "" {
+		rp, err := server.NewRegistryProxy(cfg.Registry.Endpoint,
+			os.Getenv("SOLTI_REGISTRY_USERNAME"), os.Getenv("SOLTI_REGISTRY_PASSWORD"))
+		if err != nil {
+			return fmt.Errorf("registry proxy: %w", err)
+		}
+		opts = append(opts, server.WithRegistryProxy(rp))
 	}
 	// CLI PKCE flow (§4): the DB-backed store shares pending starts and
 	// single-use codes across replicas (§4 CLIAuthStore "production

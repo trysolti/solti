@@ -136,6 +136,20 @@ type NotImplemented struct{ name ProviderName }
 // NewNotImplemented builds the placeholder for the named cloud.
 func NewNotImplemented(name ProviderName) *NotImplemented { return &NotImplemented{name: name} }
 
+// FakeBaker is the ImageBaker for fake-cloud e2e deployments (G-PACK
+// harness): stock refs resolve deterministically, Bake is a no-op.
+type FakeBaker struct{}
+
+// Bake implements ImageBaker.
+func (FakeBaker) Bake(_ context.Context, req BakeRequest) (string, error) {
+	return fmt.Sprintf("fake-image/%s", req.Family), nil
+}
+
+// StockImage implements ImageBaker (§7.4 stock fallback ref).
+func (FakeBaker) StockImage(_ context.Context, region string) (string, error) {
+	return fmt.Sprintf("fake-image/ubuntu-24.04@%s", region), nil
+}
+
 // Name reports the placeholder's cloud.
 func (n *NotImplemented) Name() ProviderName { return n.name }
 

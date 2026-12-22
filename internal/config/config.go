@@ -102,10 +102,13 @@ type StorageConfig struct {
 }
 
 // RegistryConfig mirrors the registry: block (§3.1, §3.4). builtin = the
-// bundled registry:2 exposed as oci.
+// bundled registry:2 exposed as oci. Endpoint is additive (the §3.1
+// schema has no such key): the INTERNAL registry:2 URL the API's /v2/
+// pull proxy forwards to in builtin mode (e.g. http://registry:5000).
 type RegistryConfig struct {
 	Provider   string `yaml:"provider"`   // builtin | gar | ecr | acr | oci
 	Repository string `yaml:"repository"` // required when provider != builtin
+	Endpoint   string `yaml:"endpoint"`   // additive: internal registry:2 URL (builtin proxy)
 }
 
 // RouterConfig mirrors the router: block (§3.5).
@@ -226,6 +229,9 @@ func (c *Config) Validate() error {
 	if c.Deployment.Cloud != "" {
 		switch c.Deployment.Cloud {
 		case "gcp", "aws", "azure":
+		case "fake":
+			// Scriptable in-memory provider — e2e/test deployments only
+			// (G-PACK harness; never a production cloud).
 		default:
 			return fmt.Errorf("config: deployment.cloud must be gcp, aws or azure (exactly one; no cross-cloud)")
 		}
@@ -399,6 +405,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("SOLTI_REGISTRY_REPOSITORY"); v != "" {
 		c.Registry.Repository = v
+	}
+	if v := os.Getenv("SOLTI_REGISTRY_ENDPOINT"); v != "" {
+		c.Registry.Endpoint = v
 	}
 	if v := os.Getenv("SOLTI_ROUTER_KIND"); v != "" {
 		c.Router.Kind = v
