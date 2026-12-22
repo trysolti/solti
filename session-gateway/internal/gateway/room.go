@@ -52,6 +52,7 @@ type room struct {
 	held          []heldFrame
 	remoteViewers map[string]int       // pod → viewer count (other pods)
 	remoteStamp   map[string]time.Time // last vc publish per pod
+	remoteWorkers map[string]time.Time // pod → last wj stamp (exactly-once held-frame rule, §10.2)
 	closed        bool
 	closeOnce     sync.Once
 
@@ -66,6 +67,7 @@ func (g *Gateway) newRoom(id string) *room {
 		viewers:       map[*conn]struct{}{},
 		remoteViewers: map[string]int{},
 		remoteStamp:   map[string]time.Time{},
+		remoteWorkers: map[string]time.Time{},
 	}
 	if g.cfg.Bus != nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -261,28 +263,74 @@ func (r *room) relay(from *conn, payload []byte, binary bool) {
 		return
 	}
 	if from.kind == "worker" {
-		// wv: worker → all viewers (local + bridged).
+		// wv: worker → all viewers (local + bridged; fan-out, never held,
+		// so the exactly-once dual-carrier hazard does not apply here).
 		r.sendViewers(payload, binary)
 		r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirWorkerToViewer, B: binary, P: b64(payload)})
 		r.gw.met.GatewayFrames.WithLabelValues(dirWorkerToViewer).Inc()
 		return
 	}
-	// vw: viewer → the worker (local now, held, or on another pod).
-	r.sendWorker(payload, binary)
-	r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirViewerToWorker, B: binary, P: b64(payload)})
+	// vw: viewer → the worker — single-carrier (§10.2 exactly-once): the
+	// frame is delivered locally, bridged live to a known remote worker,
+	// or held — exactly ONE of the three, so no frame can arrive twice.
+	// W4's double carrier (hold AND publish) raced the held copy against
+	// the live copy landing after a worker attach and delivered the
+	// frame twice.
+	r.sendWorkerOnce(payload, binary)
 	r.gw.met.GatewayFrames.WithLabelValues(dirViewerToWorker).Inc()
 }
 
-// sendWorker delivers to the local worker or holds the frame
-// (held-message buffer) until a worker attaches.
-func (r *room) sendWorker(payload []byte, binary bool) {
+// sendWorkerOnce routes a viewer→worker frame through exactly one
+// carrier (§10.2 exactly-once, see relay):
+//
+//  1. a local worker → delivered in-process (it IS the session's only
+//     worker; no bridge traffic),
+//  2. a worker known to be alive on another pod (recent wj, no wg) →
+//     bridged live ONLY — that pod's room is already subscribed to the
+//     bridge channel (it subscribed before publishing wj), so the
+//     frame cannot be missed,
+//  3. no worker anywhere → held ONLY (held-message buffer, §7.3); the
+//     origin's dirWorkerJoined handler replays it when a worker
+//     attaches.
+//
+// A failed bridge publish falls back to holding (never drops).
+func (r *room) sendWorkerOnce(payload []byte, binary bool) {
 	r.mu.Lock()
 	if r.worker != nil {
 		deliver(r.worker, payload, binary)
 		r.mu.Unlock()
 		return
 	}
-	// Hold: bounded buffer, oldest dropped.
+	remoteAlive := r.remoteWorkerAliveLocked()
+	r.mu.Unlock()
+	if remoteAlive {
+		err := r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirViewerToWorker, B: binary, P: b64(payload)})
+		if err == nil {
+			return
+		}
+		// Bridge failure: fall back to the held buffer so a later worker
+		// attach still receives the frame.
+	}
+	r.hold(payload, binary)
+}
+
+// remoteWorkerAliveLocked reports whether some pod has a live worker
+// (wj within BridgeStale, wg clears). Caller holds r.mu.
+func (r *room) remoteWorkerAliveLocked() bool {
+	now := r.gw.now()
+	for pod, stamp := range r.remoteWorkers {
+		if now.Sub(stamp) > r.gw.cfg.BridgeStale {
+			delete(r.remoteWorkers, pod)
+		}
+	}
+	return len(r.remoteWorkers) > 0
+}
+
+// hold appends the frame to the held-message buffer (bounded, oldest
+// dropped, §7.3). Exactly-once rule: hold is ONLY used when the frame
+// is not being and will not be bridged by this path.
+func (r *room) hold(payload []byte, binary bool) {
+	r.mu.Lock()
 	if len(r.held) >= r.gw.cfg.HeldMax {
 		r.held = r.held[1:]
 	}
@@ -312,7 +360,9 @@ func (r *room) notifyViewersWorkerGone() {
 	}
 }
 
-// drainHeldLocal flushes held frames to the just-attached local worker.
+// drainHeldLocal flushes held frames to the just-attached local worker
+// (the held copies' ONLY carrier — they were never bridged, §10.2
+// exactly-once).
 func (r *room) drainHeldLocal() {
 	r.mu.Lock()
 	held := r.held
@@ -374,7 +424,12 @@ func marshalViewerCount(n int) []byte {
 }
 
 // refreshLoop re-publishes the pod-local viewer count while the room is
-// alive, so remote pods' staleness windows stay fed.
+// alive, so remote pods' staleness windows stay fed. While a LOCAL
+// worker is attached it also re-announces the worker join: the wj
+// freshness feeds remote pods' exactly-once carrier decision (§10.2),
+// and a silently dead worker pod stops refreshing within BridgeStale.
+// Repeat wj receipts replay only still-held frames (normally none), so
+// re-announcing cannot duplicate deliveries.
 func (r *room) refreshLoop() {
 	ticker := time.NewTicker(viewerCountRefresh)
 	defer ticker.Stop()
@@ -382,32 +437,37 @@ func (r *room) refreshLoop() {
 		r.mu.Lock()
 		closed := r.closed
 		hasParticipants := r.worker != nil || len(r.viewers) > 0
+		hasWorker := r.worker != nil
 		r.mu.Unlock()
 		if closed || !hasParticipants {
 			return
 		}
 		if r.gw.cfg.Bus != nil {
 			r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirViewerCount, C: r.localViewerCount()})
+			if hasWorker {
+				r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirWorkerJoined})
+			}
 		}
 	}
 }
 
 // --- §10.2 bridge ---
 
-func (r *room) publishBridge(msg bridgeMsg) {
+func (r *room) publishBridge(msg bridgeMsg) error {
 	if r.gw.cfg.Bus == nil {
-		return
+		return nil
 	}
 	raw, err := json.Marshal(msg)
 	if err != nil {
-		return
+		return err
 	}
 	if err := r.gw.cfg.Bus.Publish(context.Background(), TunnelChannel(r.id), raw); err != nil {
 		r.gw.met.GatewayBridgeMsgs.WithLabelValues("error").Inc()
 		r.gw.log.Warn("bridge publish failed", "session", r.id, "err", err)
-		return
+		return err
 	}
 	r.gw.met.GatewayBridgeMsgs.WithLabelValues(msg.D).Inc()
+	return nil
 }
 
 // pumpBus consumes bridge messages for the room's channel (§10.2).
@@ -462,11 +522,14 @@ func (r *room) handleBridge(raw []byte) {
 			deliver(worker, marshalViewerCount(r.totalViewerCount()), false)
 		}
 	case dirWorkerJoined:
-		// A worker attached on another pod: our held frames must reach
-		// it — re-publish them over the bridge and clear the buffer. Our
-		// viewer count must also be re-announced (the worker's pod may
-		// never have seen our earlier vc publishes).
+		// A worker attached on another pod: record its presence (new
+		// viewer frames now bridge live to it instead of being held),
+		// then replay our held frames — their ONLY carrier, so the
+		// exactly-once rule holds. Our viewer count must also be
+		// re-announced (the worker's pod may never have seen our earlier
+		// vc publishes).
 		r.mu.Lock()
+		r.remoteWorkers[msg.O] = r.gw.now()
 		held := r.held
 		r.held = nil
 		localViewers := len(r.viewers)
@@ -482,6 +545,9 @@ func (r *room) handleBridge(raw []byte) {
 			r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirViewerCount, C: localViewers})
 		}
 	case dirWorkerGone:
+		r.mu.Lock()
+		delete(r.remoteWorkers, msg.O)
+		r.mu.Unlock()
 		r.notifyViewersWorkerGone()
 	}
 }

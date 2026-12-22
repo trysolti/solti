@@ -25,7 +25,18 @@
 //     {"o":"<origin>","d":"vw|wv|vc|wj|wg","b":<binary?>,"p":"<b64>",
 //     "c":<viewer count for d=vc>} where vw = viewer→worker payload,
 //     wv = worker→viewer payload, vc = pod-local viewer-count publish,
-//     wj = worker joined (held-frame drain request), wg = worker gone.
+//     wj = worker joined (held-frame drain request + exactly-once
+//     carrier feed), wg = worker gone.
+//
+// Exactly-once viewer→worker relay (§10.2): a viewer frame has exactly
+// ONE carrier — delivered to the local worker, bridged live to a pod
+// with a known-live worker (fed by wj freshness, cleared by wg), or
+// held in the held-message buffer until a worker attach replays it.
+// The W4 double carrier (hold AND publish) raced the held copy against
+// the late-arriving live copy after a worker attach and delivered the
+// frame twice; with a single carrier there is no duplicate to dedupe.
+// Repeated wj receipts replay only still-held frames, so the periodic
+// wj re-announce (refreshLoop) cannot double-deliver.
 package gateway
 
 import (
