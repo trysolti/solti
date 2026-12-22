@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# k3s-e2e.sh — the §13 G-PACK acceptance harness (solti-oss spec §10.2):
+# k3s-e2e.sh — the §13 G-PACK + G-CRON acceptance harness (solti-oss
+# spec §10.2, §13):
 #
 #   1. k3d cluster (k3s-in-docker; local-only, no cloud mutations)
-#   2. build + import the four component images + the wsprobe probe
+#   2. build + import the four component images + the wsprobe probe +
+#      the webhooksink receiver
 #   3. helm install deploy/helm/solti in built-in mode (values-ci.yaml)
-#   4. proof: bootstrap Job completes → pods Ready → API login +
-#      /v1/me/summary = 1 org/1 project (§5.3 redirect precondition) →
-#      ingress single-hostname routing → agent session on the fake
+#   4. G-PACK proofs: bootstrap Job completes → pods Ready → API login
+#      + /v1/me/summary = 1 org/1 project (§5.3 redirect precondition)
+#      → ingress single-hostname routing → agent session on the fake
 #      provider reaches provisioning (§10.2 "run agent session") →
 #      HPA api scale-up under synthetic load and scale-down after →
 #      §10.2 cross-pod tunnel bridge (viewer WS on gateway pod A reaches
 #      the worker tunnel on pod B via gw:tunnel:{session}, Redis Pub/Sub)
-#   5. teardown: k3d cluster delete (no leftover containers/clusters)
+#   5. G-CRON proof (§9): every-minute cron definition via the API →
+#      scheduler tick spawns the linked session → fake-provider VM boots
+#      → wsprobe cronproof connects the tunnel and receives the
+#      auto-dispatched prompt (§9.1, contract-level) → turn_running
+#      heartbeat → finish → immediate teardown + workspace sync
+#      (transcript survives ephemeral cleanup, volume objects + row
+#      deleted) → completion webhook captured with a verified HMAC
+#   6. teardown: k3d cluster delete (no leftover containers/clusters)
 #
 # Usage: bash tools/k3s-e2e.sh [--keep]  (--keep leaves the cluster for
 # inspection; the default tears everything down.)
@@ -72,10 +81,11 @@ for c in "api/solti-api" "scheduler/solti-scheduler" "session-gateway/solti-sess
   docker build -q -t "$name:$TAG" -f "$ROOT/$dir/Dockerfile" "$ROOT" >/dev/null
 done
 docker build -q -t solti-wsprobe:$TAG -f "$ROOT/tools/wsprobe/Dockerfile" "$ROOT" >/dev/null
+docker build -q -t solti-webhooksink:$TAG -f "$ROOT/tools/webhooksink/Dockerfile" "$ROOT" >/dev/null
 log "importing images into $CLUSTER"
 k3d image import \
   "solti-api:$TAG" "solti-scheduler:$TAG" "solti-session-gateway:$TAG" \
-  "solti-dashboard:$TAG" "solti-wsprobe:$TAG" \
+  "solti-dashboard:$TAG" "solti-wsprobe:$TAG" "solti-webhooksink:$TAG" \
   -c "$CLUSTER" >/dev/null
 
 # --- 3. install -----------------------------------------------------------------
@@ -240,4 +250,177 @@ log "PASS: §10.2 cross-pod bridge (viewer on pod A reached the worker on pod B)
 log "restoring gateway replicas to 1"
 kubectl -n "$NS" scale deploy "$RELEASE-session-gateway" --replicas=1 >/dev/null
 
-log "ALL G-PACK PROOFS PASS"
+# --- 7. cron agent sessions (§9, G-CRON) -------------------------------------
+
+log "starting the §9.1 webhook sink (webhooksink)"
+kubectl -n "$NS" run webhooksink --restart=Never \
+  --image="solti-webhooksink:$TAG" --image-pull-policy=Never --port=8092 >/dev/null
+kubectl -n "$NS" wait --for=condition=ready pod/webhooksink --timeout=120s \
+  || { kubectl -n "$NS" logs webhooksink | tail -5; fail "webhooksink not ready"; }
+SINK_IP=$(kubectl -n "$NS" get pod webhooksink -o jsonpath='{.status.podIP}')
+log "webhook sink at http://$SINK_IP:8092/hook"
+
+STORE_ACCESS=$(kubectl -n "$NS" get secret "$RELEASE" -o jsonpath='{.data.storage-access-key}' | base64 -d)
+STORE_SECRET=$(kubectl -n "$NS" get secret "$RELEASE" -o jsonpath='{.data.storage-secret-key}' | base64 -d)
+
+log "creating the */1 * * * * cron definition via the API (§9.3)"
+cron_resp=$(curl -fsS -X POST "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"g-cron-proof\",\"schedule_cron\":\"*/1 * * * *\",\"schedule_tz\":\"UTC\",\"concurrency_policy\":\"forbid\",\"workspace_mode\":\"ephemeral\",\"webhook_url\":\"http://$SINK_IP:8092/hook\",\"template\":{\"prompt\":\"G-CRON dispatch probe\",\"image\":\"alpine:3.20\",\"env\":{},\"timeout_seconds\":600}}")
+cron_id=$(printf '%s' "$cron_resp" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+webhook_secret=$(printf '%s' "$cron_resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("webhook_secret",""))')
+[ -n "$cron_id" ] && [ -n "$webhook_secret" ] || fail "cron create failed: $cron_resp"
+log "cron definition $cron_id created; webhook secret returned once (len ${#webhook_secret})"
+
+log "waiting for the scheduler tick to spawn the scheduled run (next minute boundary)"
+cron_run=""; cron_sess=""
+deadline=$((SECONDS + 150))
+while [ $SECONDS -lt $deadline ]; do
+  runs=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs" \
+    -H 'Host: solti.local' -H "Authorization: Bearer $access")
+  parsed=$(printf '%s' "$runs" | python3 -c '
+import json,sys
+runs = json.load(sys.stdin)
+for r in runs:
+    if r.get("trigger") == "scheduled" and r.get("agent_session_id"):
+        print(r["id"], r["agent_session_id"])
+        break
+' 2>/dev/null || true)
+  if [ -n "$parsed" ]; then
+    cron_run=$(printf '%s' "$parsed" | cut -d' ' -f1)
+    cron_sess=$(printf '%s' "$parsed" | cut -d' ' -f2)
+    break
+  fi
+  sleep 3
+done
+[ -n "$cron_run" ] || fail "scheduled cron run never spawned (runs=$runs)"
+log "PASS: scheduled tick spawned run $cron_run → session $cron_sess"
+
+log "waiting for the cron session to reach booting (fake provider)"
+deadline=$((SECONDS + 120))
+cstate=""
+while [ $SECONDS -lt $deadline ]; do
+  cstate=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/agent-sessions/$cron_sess" \
+    -H 'Host: solti.local' -H "Authorization: Bearer $access" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+  case "$cstate" in booting|running|turn_running) break ;; esac
+  sleep 2
+done
+case "$cstate" in booting|running|turn_running) log "PASS: cron session $cron_sess → $cstate (fake provider provisioned)" ;;
+  *) fail "cron session state = $cstate (wanted booting+)" ;; esac
+
+log "transcript presign: 302 with the §9.1 cron-runs path"
+tr302=$(curl -fsS -o /dev/null -w '%{http_code} %{redirect_url}' \
+  "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs/$cron_run/transcript" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access")
+case "$tr302" in
+  "302 "*) : ;;
+  *) fail "transcript presign = $tr302 (wanted 302)" ;;
+esac
+tr_loc=$(printf '%s' "$tr302" | cut -d' ' -f2-)
+printf '%s' "$tr_loc" | grep -q "cron-runs/$cron_run/chat.jsonl" || fail "302 missing the §9.1 transcript key: $tr_loc"
+log "PASS: transcript 302 → cron-runs/$cron_run/chat.jsonl"
+
+# Parse the presigned Location into bucket + key (path-style).
+tr_path=$(printf '%s' "$tr_loc" | sed -E 's|https?://[^/]+/||; s|\?.*||')
+STORE_BUCKET=$(printf '%s' "$tr_path" | cut -d/ -f1)
+TR_KEY=$(printf '%s' "$tr_path" | cut -d/ -f2-)
+WS_ROOT=$(printf '%s' "$TR_KEY" | sed -E 's|/cron-runs/.*||')
+WS_KEY="$WS_ROOT/$cron_sess/workspace.tgz"
+log "objectstore bucket=$STORE_BUCKET transcript-key=$TR_KEY"
+
+log "port-forwarding the objectstore; seeding the VM-side artifacts (chat.jsonl + workspace marker)"
+kubectl -n "$NS" port-forward "svc/$RELEASE-objectstore" 19000:9000 >/dev/null 2>&1 &
+PF_PID=$!
+PF_KILL() { kill "$PF_PID" 2>/dev/null || true; }
+trap 'PF_KILL' EXIT
+for i in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:19000/health" 2>/dev/null && break; sleep 1; [ "$i" = 30 ] && fail "objectstore port-forward never came up"; done
+CHAT_BODY="{\"role\":\"user\",\"content\":\"G-CRON transcript $(date +%s)\"}"
+printf '%s' "$CHAT_BODY" > /tmp/solti-g-cron-chat.jsonl
+s3put() { curl -fsS --aws-sigv4 "aws:amz:us-east-1:s3" --user "$STORE_ACCESS:$STORE_SECRET" -X PUT -T "$1" "$2" >/dev/null; }
+s3put /tmp/solti-g-cron-chat.jsonl "http://127.0.0.1:19000/$STORE_BUCKET/$TR_KEY"
+echo "workspace-marker" > /tmp/solti-g-cron-ws.tgz
+s3put /tmp/solti-g-cron-ws.tgz "http://127.0.0.1:19000/$STORE_BUCKET/$WS_KEY"
+log "PASS: chat.jsonl + workspace.tgz uploaded at the VM-side keys"
+
+log "wsprobe cronproof: tunnel connect → auto-dispatch → turn_running → finish"
+API_SVC="$RELEASE-api.$NS.svc.cluster.local:8080"
+GW_SVC="$RELEASE-session-gateway.$NS.svc.cluster.local:8090"
+kubectl -n "$NS" run cronproof --rm -i --restart=Never \
+  --image="solti-wsprobe:$TAG" --image-pull-policy=Never \
+  --annotations="" -- \
+  cronproof -tunnel "ws://$GW_SVC/tunnel" -api "http://$API_SVC" \
+  -secret "$JWT_SECRET" -session "$cron_sess" -turn-sleep 5s -timeout 60s \
+  | tee /tmp/solti-cron-proof.txt
+grep -q '^PASS' /tmp/solti-cron-proof.txt || fail "cronproof did not PASS"
+grep -q 'prompt dispatched on tunnel connect' /tmp/solti-cron-proof.txt || fail "no auto-dispatch evidence"
+log "PASS: §9.1 prompt auto-dispatched on tunnel connect (no human viewer)"
+
+log "waiting for the run to complete (finish → tearing_down → teardown + sync)"
+deadline=$((SECONDS + 90))
+while [ $SECONDS -lt $deadline ]; do
+  run_state=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs/$cron_run" \
+    -H 'Host: solti.local' -H "Authorization: Bearer $access" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+  [ "$run_state" = "completed" ] && break
+  sleep 3
+done
+[ "$run_state" = "completed" ] || fail "cron run state = $run_state (wanted completed)"
+log "PASS: cron run $cron_run → completed (immediate post-turn teardown)"
+
+log "workspace sync verification: transcript survives, ephemeral workspace deleted"
+tr_body=$(curl -fsSL "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs/$cron_run/transcript" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access")
+[ "$tr_body" = "$CHAT_BODY" ] || fail "transcript round-trip mismatch: $tr_body"
+log "PASS: transcript survived the ephemeral cleanup (§9.1 layout)"
+ws_code=$(curl -s -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:s3" --user "$STORE_ACCESS:$STORE_SECRET" \
+  "http://127.0.0.1:19000/$STORE_BUCKET/$WS_KEY")
+[ "$ws_code" = "404" ] || fail "ephemeral workspace object survived the post-run sync (GET = $ws_code)"
+log "PASS: ephemeral workspace objects deleted after post-run sync"
+vol_count=$(kubectl -n "$NS" exec "$RELEASE-postgres-0" -- psql -U solti -d solti -tAc \
+  "SELECT count(*) FROM workspace_volumes WHERE last_session_id='$cron_sess'")
+[ "${vol_count//[[:space:]]/}" = "0" ] || fail "ephemeral volume row survived (count=$vol_count)"
+log "PASS: ephemeral workspace_volumes row deleted"
+
+log "verifying the §9.1 completion webhook (captured by the sink)"
+deadline=$((SECONDS + 60))
+while [ $SECONDS -lt $deadline ]; do
+  captured=$(curl -fsS "http://$SINK_IP:8092/_requests" 2>/dev/null | head -c 20000)
+  printf '%s' "$captured" | grep -q "cronSessionId" && break
+  sleep 3
+done
+printf '%s' "$captured" | grep -q "cronSessionId" || fail "webhook never captured (last: $captured)"
+HOOK_JSON=$(printf '%s' "$captured" | python3 -c '
+import json,sys
+reqs = json.load(sys.stdin)
+hook = [r for r in reqs if r.get("path") == "/hook"]
+print(json.dumps(hook[0]) if hook else "")')
+[ -n "$HOOK_JSON" ] || fail "no /hook capture"
+printf '%s' "$HOOK_JSON" | WEBHOOK_SECRET="$webhook_secret" RUN_ID="$cron_run" SESS_ID="$cron_sess" CRON_ID="$cron_id" python3 -c '
+import hashlib, hmac, json, os, sys
+hook = json.load(sys.stdin)
+body = hook["body"].encode()
+secret = os.environ["WEBHOOK_SECRET"].encode()
+want = "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest()
+assert hook["signature"] == want, f"HMAC mismatch: {hook["signature"]} != {want}"
+ev = json.loads(hook["body"])
+assert ev["event"] == "completed", ev
+assert ev["cronSessionId"] == os.environ["CRON_ID"], ev
+assert ev["runId"] == os.environ["RUN_ID"], ev
+assert ev["agentSessionId"] == os.environ["SESS_ID"], ev
+assert ev["exitState"] == "completed", ev
+assert isinstance(ev["durationS"], (int, float)) and ev["durationS"] > 0, ev
+print("HMAC valid; payload shape OK; durationS=%.2f" % ev["durationS"])
+' || fail "webhook HMAC/payload verification failed"
+log "PASS: §9.1 completion webhook delivered with a valid HMAC"
+
+terminal_state=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/agent-sessions/$cron_sess" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+[ "$terminal_state" = "completed" ] || fail "cron agent session terminal = $terminal_state (wanted completed)"
+skipped=$(curl -fsS "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id" \
+  -H 'Host: solti.local' -H "Authorization: Bearer $access" | python3 -c 'import json,sys; print(json.load(sys.stdin)["skipped_count"])')
+log "cron definition skipped_count=$skipped (forbid skips while the run was active, if any)"
+
+kubectl -n "$NS" delete pod webhooksink cronproof --ignore-not-found >/dev/null 2>&1 || true
+PF_KILL
+trap - EXIT
+
+log "ALL G-PACK + G-CRON PROOFS PASS"

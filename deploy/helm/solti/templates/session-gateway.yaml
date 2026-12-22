@@ -50,6 +50,11 @@ spec:
                 secretKeyRef:
                   name: {{ $fullname }}
                   key: redis-addr
+            # §9.1 cron prompt auto-dispatch: the gateway asks the API
+            # for the prompt when a worker attaches to a cron session's
+            # tunnel (in-cluster service, HMAC-signed with jwt-secret).
+            - name: SOLTI_API_URL
+              value: "http://{{ $fullname }}-api:{{ .Values.components.api.port | default 8080 }}"
           ports:
             - name: ws
               containerPort: 8090

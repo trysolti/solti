@@ -3,6 +3,14 @@
 //
 //	wsprobe mint -secret S -typ tunnel_join -sub <session>   → prints a JWT
 //	wsprobe prove -viewer URL -tunnel URL -secret S -session S
+//	wsprobe cronproof -tunnel URL -api URL -secret S -session S
+//
+// `cronproof` is the G-CRON worker-side contract probe (§9.1): it acts
+// as the VM's agent runtime — connects the tunnel, receives the
+// gateway-issued solti:dispatch control frame (the auto-dispatched
+// prompt), heartbeats turn_running (the §8 idle-kill suppression feed),
+// and posts finish — driving the §9 lifecycle so the harness can
+// observe teardown + sync + webhook.
 //
 // `prove` dials the worker side (tunnel_join token) on ONE gateway pod
 // and the human-viewer side (access token) on ANOTHER pod, then proves
@@ -16,6 +24,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,6 +32,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -77,9 +88,107 @@ func main() {
 		timeout := cmd.Duration("timeout", 20*time.Second, "overall deadline")
 		_ = cmd.Parse(os.Args[2:])
 		prove(*viewerURL, *tunnelURL, []byte(*secret), *session, *timeout)
+	case "cronproof":
+		cmd := flag.NewFlagSet("cronproof", flag.ExitOnError)
+		tunnelURL := cmd.String("tunnel", "", "worker WS URL: ws://host/tunnel")
+		apiURL := cmd.String("api", "", "solti-api base URL (§7.3 callbacks)")
+		secret := cmd.String("secret", "", "SOLTI_JWT_SECRET value")
+		session := cmd.String("session", "", "agent-session id (room)")
+		turnSleep := cmd.Duration("turn-sleep", 2*time.Second, "turn_running dwell (idle-kill suppression window)")
+		timeout := cmd.Duration("timeout", 60*time.Second, "overall deadline")
+		_ = cmd.Parse(os.Args[2:])
+		cronproof(*tunnelURL, *apiURL, []byte(*secret), *session, *turnSleep, *timeout)
 	default:
 		die("unknown subcommand %q", os.Args[1])
 	}
+}
+
+// cronproof plays the §9.1 worker-side contract: tunnel connect →
+// solti:dispatch control frame (the auto-dispatched prompt) → §7.3
+// heartbeat with turn_running=true (idle-kill suppression feed) →
+// §7.3 finish (exit_state ok) → the API lands tearing_down and the
+// scheduler completes teardown + sync + webhook.
+func cronproof(tunnelURL, apiURL string, secret []byte, session string, turnSleep, timeout time.Duration) {
+	if tunnelURL == "" || apiURL == "" || session == "" || len(secret) == 0 {
+		die("cronproof: -tunnel, -api, -secret and -session are required")
+	}
+	deadline := time.Now().Add(timeout)
+
+	// 1. Tunnel connect (worker side; the §7.2 bundle's join token).
+	conn, _, err := dialWSURL(tunnelURL, "Bearer "+mintJWT(secret, "tunnel_join", session, time.Hour))
+	if err != nil {
+		die("worker dial %s: %v", tunnelURL, err)
+	}
+	defer conn.Close()
+	fmt.Printf("cronproof: tunnel connected (session %s)\n", session)
+
+	// 2. Await the solti:dispatch control frame — the §9.1 proof that
+	// the prompt auto-dispatched on tunnel connect.
+	var prompt, runID string
+	for {
+		_ = conn.SetReadDeadline(deadline)
+		_, payload, err := conn.ReadMessage()
+		if err != nil {
+			die("await dispatch frame: %v", err)
+		}
+		var ctrl map[string]any
+		if json.Unmarshal(payload, &ctrl) == nil && ctrl["solti"] == "dispatch" {
+			p, _ := ctrl["prompt"].(string)
+			r, _ := ctrl["run_id"].(string)
+			prompt, runID = p, r
+			break
+		}
+	}
+	if prompt == "" {
+		die("dispatch frame carried an empty prompt")
+	}
+	fmt.Printf("cronproof: prompt dispatched on tunnel connect (run %s): %q\n", runID, prompt)
+
+	// 3. §7.3 heartbeat with turn_running=true, no viewers — the
+	// idle-kill suppression feed (the session must survive >15m).
+	callback := mintJWT(secret, "vm_callback", session, time.Hour)
+	_ = postJSON(&http.Client{Timeout: 10 * time.Second}, strings.TrimRight(apiURL, "/")+"/internal/vm/heartbeat", callback,
+		map[string]any{"viewers": 0, "turn_running": true})
+	fmt.Println("cronproof: heartbeat turn_running=true, viewers=0 (§8 idle-kill suppression armed)")
+
+	// 4. Dwell in the turn (the harness window for suppression checks).
+	time.Sleep(turnSleep)
+
+	// 5. §7.3 finish — turn completed; the API lands tearing_down and
+	// the scheduler immediately tears down + syncs + fires the webhook.
+	finishStatus := postJSON(&http.Client{Timeout: 10 * time.Second}, strings.TrimRight(apiURL, "/")+"/internal/vm/finish", callback,
+		map[string]any{"viewers": 0, "turn_running": false, "exit_state": "ok"})
+	fmt.Printf("cronproof: finish posted (status %d) — teardown + sync + webhook expected\n", finishStatus)
+
+	fmt.Printf("PASS: cron dispatch + turn lifecycle contract (session %s)\n", session)
+}
+
+// postJSON POSTs a §7.3 callback; non-2xx is fatal (the contract).
+func postJSON(client *http.Client, url, bearer string, body map[string]any) int {
+	raw, _ := json.Marshal(body)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		die("post %s: %v", url, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		die("post %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		probe, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		die("post %s: HTTP %d: %s", url, resp.StatusCode, probe)
+	}
+	return resp.StatusCode
+}
+
+// dialWSURL dials a websocket with a bearer header (separate from the
+// prove helper so both stay single-purpose).
+func dialWSURL(url, bearer string) (*websocket.Conn, *http.Response, error) {
+	hdr := map[string][]string{"Authorization": {bearer}}
+	return websocket.DefaultDialer.Dial(url, hdr)
 }
 
 func prove(viewerURL, tunnelURL string, secret []byte, session string, timeout time.Duration) {

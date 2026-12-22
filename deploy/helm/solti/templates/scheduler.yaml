@@ -71,6 +71,45 @@ spec:
             {{- end }}
             - name: SOLTI_SCHEDULER_TICK
               value: {{ .Values.scheduler.tick }}
+            # §7.1/§9 terminal-state workspace sync + §9.1 cron workspace
+            # volumes: the same store the api hands out presigned URLs
+            # against.
+            - name: SOLTI_STORAGE_PROVIDER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: storage-provider
+            - name: SOLTI_STORAGE_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: storage-endpoint
+            - name: SOLTI_STORAGE_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: storage-bucket
+            - name: SOLTI_STORAGE_PREFIX
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: storage-prefix
+            - name: SOLTI_STORAGE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: storage-access-key
+            - name: SOLTI_STORAGE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: storage-secret-key
+            # §12 unsealing for the §9.1 cron webhook HMAC secrets.
+            - name: SOLTI_SECRETS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: secrets-key
           ports:
             - name: health
               containerPort: 8091

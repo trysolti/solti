@@ -94,6 +94,16 @@ services:
       SOLTI_DEPLOYMENT_VM_IMAGE: ${SOLTI_DEPLOYMENT_VM_IMAGE:-stock}
       SOLTI_DEPLOYMENT_VM_DISK_GB: ${SOLTI_DEPLOYMENT_VM_DISK_GB:-50}
       SOLTI_SCHEDULER_TICK: ${SOLTI_SCHEDULER_TICK:-5s}
+      # §7.1/§9 terminal-state workspace sync + §9.1 cron workspace
+      # volumes (same builtin store the api hands out presigned URLs
+      # against) and §12 secret unsealing for the §9.1 webhook HMACs.
+      SOLTI_STORAGE_PROVIDER: ${SOLTI_STORAGE_PROVIDER:-builtin}
+      SOLTI_STORAGE_ENDPOINT: ${SOLTI_STORAGE_ENDPOINT:-http://objectstore:9000}
+      SOLTI_STORAGE_BUCKET: ${SOLTI_STORAGE_BUCKET:-solti}
+      SOLTI_STORAGE_PREFIX: ${SOLTI_STORAGE_PREFIX:-solti-workspaces}
+      SOLTI_STORAGE_ACCESS_KEY: ${SOLTI_STORAGE_ACCESS_KEY:-solti-store-admin}
+      SOLTI_STORAGE_SECRET_KEY: ${SOLTI_STORAGE_SECRET_KEY:-solti-store-secret}
+      SOLTI_SECRETS_KEY: ${SOLTI_SECRETS_KEY:-dev-secrets-key-change-me-0123456789abcdef}
     depends_on:
       api:
         condition: service_healthy
@@ -114,6 +124,9 @@ services:
       SOLTI_GATEWAY_LISTEN: :8090
       SOLTI_JWT_SECRET: ${SOLTI_JWT_SECRET:-dev-jwt-secret-change-me-0123456789abcdef}
       SOLTI_REDIS_ADDR: ${SOLTI_REDIS_ADDR:-redis://redis:6379/} # §10.2 bridge
+      # §9.1 cron prompt auto-dispatch: the gateway asks the API for the
+      # prompt when a worker attaches to a cron session's tunnel.
+      SOLTI_API_URL: ${SOLTI_API_URL:-http://api:8080}
     depends_on:
       api:
         condition: service_healthy
