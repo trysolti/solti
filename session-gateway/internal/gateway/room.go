@@ -208,6 +208,10 @@ func (r *room) attach(c *conn) {
 		r.publishBridge(bridgeMsg{O: r.gw.cfg.Origin, D: dirWorkerJoined})
 		r.pushViewerCount()
 		r.gw.met.GatewayWorkers.Inc()
+		// §9.1 cron prompt auto-dispatch (tunnel connect = worker attach).
+		if r.gw.cfg.Dispatcher != nil {
+			go r.deliverCronDispatch(c)
+		}
 		r.gw.log.Info("worker attached", "session", r.id)
 		return
 	}

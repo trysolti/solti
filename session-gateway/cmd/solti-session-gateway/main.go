@@ -36,11 +36,22 @@ func main() {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	// §9.1 prompt auto-dispatch: requires the shared §4 secret (already
+	// loaded) + the API base URL (SOLTI_API_URL). Empty URL = dispatch
+	// disabled (cron prompts would never arrive — log loudly).
+	var dispatcher gateway.Dispatcher
+	if apiURL := os.Getenv("SOLTI_API_URL"); apiURL != "" {
+		dispatcher = gateway.NewAPIDispatcher(apiURL, secret)
+	} else {
+		logger.Warn("SOLTI_API_URL unset; §9.1 cron prompt auto-dispatch is disabled")
+	}
+
 	gw, err := gateway.New(gateway.Config{
-		JWTSecret: secret,
-		Bus:       rdb.RedisBus(),
-		Log:       logger,
-		Metrics:   metrics.New(),
+		JWTSecret:  secret,
+		Bus:        rdb.RedisBus(),
+		Dispatcher: dispatcher,
+		Log:        logger,
+		Metrics:    metrics.New(),
 	})
 	if err != nil {
 		logger.Error("gateway build failed", "err", err)

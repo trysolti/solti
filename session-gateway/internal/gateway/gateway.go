@@ -14,9 +14,12 @@
 //   - Payload frames are relayed verbatim between worker and viewers
 //     (text and binary preserved).
 //   - Gateway→worker control frames are JSON text objects carrying the
-//     "solti" key: {"solti":"viewers","count":N} and
-//     {"solti":"worker_gone"}. The agent runtime relays only non-"solti"
-//     frames to the session process. Control frames are never relayed
+//     "solti" key: {"solti":"viewers","count":N},
+//     {"solti":"worker_gone"}, and the §9.1 cron prompt auto-dispatch
+//     {"solti":"dispatch","prompt":…,"run_id":…} delivered when the
+//     worker attaches to a cron-linked session's room. The agent
+//     runtime relays only non-"solti" frames to the session process.
+//     Control frames are never relayed
 //     to viewers.
 //   - Bridge envelope (JSON, channel gw:tunnel:{sessionID}):
 //     {"o":"<origin>","d":"vw|wv|vc|wj|wg","b":<binary?>,"p":"<b64>",
@@ -79,6 +82,12 @@ type Config struct {
 	// Bus is the §10.2 bridge transport (RedisBus in production, nil =
 	// local-only single pod).
 	Bus redisx.Bus
+	// Dispatcher is the optional §9.1 prompt auto-dispatch resolver
+	// (APIDispatcher in production; nil = dispatch disabled). On worker
+	// attach the gateway asks the API whether the session is a
+	// cron-linked one with a pending prompt and delivers the
+	// solti:dispatch control frame — no human viewer required.
+	Dispatcher Dispatcher
 	// Origin identifies this pod in bridge envelopes (defaults to
 	// hostname).
 	Origin string

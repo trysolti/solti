@@ -1,0 +1,115 @@
+// §9.1 prompt auto-dispatch: when a WORKER attaches to a tunnel room,
+// the gateway asks the API whether the session is a cron-linked one
+// with a pending dispatch and delivers the prompt as the gateway-issued
+// solti:dispatch control frame (no human viewer required). The API
+// side is idempotent, so a worker reconnect safely re-attempts.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	coreauth "github.com/solti-oss/solti/internal/auth"
+)
+
+// Dispatcher resolves the §9.1 dispatch for one session. ok=false when
+// the session is not cron-linked / already dispatched / not live.
+type Dispatcher interface {
+	Dispatch(ctx context.Context, sessionID string) (prompt, runID string, ok bool, err error)
+}
+
+// DefaultDispatchTimeout bounds one API lookup (the worker is live;
+// a failed lookup re-attempts on its next reconnect).
+const DefaultDispatchTimeout = 5 * time.Second
+
+// APIDispatcher calls solti-api's POST /internal/tunnel/dispatch,
+// HMAC-signed with the shared §4 JWT secret
+// (X-Solti-Gateway-Signature: sha256=<hex> over the raw body).
+type APIDispatcher struct {
+	apiURL string
+	secret []byte
+	client *http.Client
+}
+
+// NewAPIDispatcher builds the production dispatcher.
+func NewAPIDispatcher(apiURL string, secret []byte) *APIDispatcher {
+	return &APIDispatcher{
+		apiURL: apiURL,
+		secret: secret,
+		client: &http.Client{Timeout: DefaultDispatchTimeout},
+	}
+}
+
+// Dispatch implements Dispatcher.
+func (d *APIDispatcher) Dispatch(ctx context.Context, sessionID string) (string, string, bool, error) {
+	body, err := json.Marshal(map[string]string{"session_id": sessionID})
+	if err != nil {
+		return "", "", false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		d.apiURL+"/internal/tunnel/dispatch", bytes.NewReader(body))
+	if err != nil {
+		return "", "", false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Solti-Gateway-Signature", coreauth.SignPayload(d.secret, body))
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return "", "", false, fmt.Errorf("gateway: dispatch lookup: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		return "", "", false, fmt.Errorf("gateway: dispatch lookup status %d: %s", resp.StatusCode, raw)
+	}
+	var out struct {
+		Dispatched bool   `json:"dispatched"`
+		Prompt     string `json:"prompt"`
+		RunID      string `json:"run_id"`
+		Reason     string `json:"reason"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return "", "", false, fmt.Errorf("gateway: dispatch response: %w", err)
+	}
+	if !out.Dispatched {
+		return "", "", false, nil
+	}
+	return out.Prompt, out.RunID, true, nil
+}
+
+// dispatchControlFrame is the gateway-issued §9.1 control frame the
+// agent runtime consumes (non-"solti" frames relay; this one does not).
+func dispatchControlFrame(prompt, runID string) []byte {
+	frame, _ := json.Marshal(map[string]any{
+		"solti":  "dispatch",
+		"prompt": prompt,
+		"run_id": runID,
+	})
+	return frame
+}
+
+// deliverCronDispatch resolves the dispatch for an attached worker and
+// queues the control frame (best-effort: the worker may already be
+// gone — deliver reports false and the frame is dropped; the API stays
+// idempotent so a reconnect re-attempts).
+func (r *room) deliverCronDispatch(worker *conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultDispatchTimeout+2*time.Second)
+	defer cancel()
+	prompt, runID, ok, err := r.gw.cfg.Dispatcher.Dispatch(ctx, r.id)
+	if err != nil {
+		r.gw.log.Warn("cron dispatch lookup failed", "session", r.id, "err", err)
+		return
+	}
+	if !ok {
+		return // not cron-linked / already dispatched / not live
+	}
+	if worker.deliver(outbound{payload: dispatchControlFrame(prompt, runID)}) {
+		r.gw.met.GatewayDispatches.Inc()
+		r.gw.log.Info("cron prompt dispatched", "session", r.id, "run", runID)
+	}
+}

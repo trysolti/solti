@@ -45,6 +45,8 @@ type Set struct {
 	GatewayFrames        *prometheus.CounterVec
 	GatewayBridgeMsgs    *prometheus.CounterVec
 	GatewayWSAuthRejects prometheus.Counter
+	// §9.1 cron prompt auto-dispatches delivered to workers.
+	GatewayDispatches prometheus.Counter
 }
 
 // New builds and registers the metric set (includes Go runtime +
@@ -130,6 +132,10 @@ func New() *Set {
 		Name: "solti_gateway_bridge_messages_total",
 		Help: "Redis Pub/Sub bridge messages (§10.2 gw:tunnel:{sessionID}) by direction.",
 	}, []string{"direction"})
+	s.GatewayDispatches = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_gateway_dispatches_total",
+		Help: "Cron prompt auto-dispatch frames delivered to workers on tunnel connect (§9.1).",
+	})
 	s.GatewayWSAuthRejects = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "solti_gateway_ws_auth_rejects_total",
 		Help: "WebSocket handshakes rejected by token verification (§12).",
@@ -155,6 +161,7 @@ func New() *Set {
 		s.GatewayFrames,
 		s.GatewayBridgeMsgs,
 		s.GatewayWSAuthRejects,
+		s.GatewayDispatches,
 	)
 	return s
 }
