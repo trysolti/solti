@@ -1,0 +1,89 @@
+{{/* §3.4 built-in registry:2 (pull-through proxy of the configured
+upstream; :5000 stays internal — VMs pull through the API's /v2/
+proxy); external switch via registry2.external.enabled. */}}
+{{- if .Values.registry2.builtin.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "solti.fullname" . }}-registry
+  labels:
+    {{- include "solti.componentLabels" (dict "root" . "component" "registry") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "solti.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: registry
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "solti.fullname" . }}-registry
+  labels:
+    {{- include "solti.componentLabels" (dict "root" . "component" "registry") | nindent 4 }}
+spec:
+  serviceName: {{ include "solti.fullname" . }}-registry
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "solti.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: registry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "solti.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: registry
+    spec:
+      containers:
+        - name: registry
+          image: {{ .Values.registry2.builtin.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY
+              value: /var/lib/registry
+            {{- with .Values.registry2.builtin.proxy_remote_url }}
+            - name: REGISTRY_PROXY_REMOTEURL
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /v2/
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          volumeMounts:
+            - name: registrydata
+              mountPath: /var/lib/registry
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: registrydata
+        labels:
+          {{- include "solti.componentLabels" (dict "root" . "component" "registry") | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.registry2.builtin.storage }}
+{{- end }}

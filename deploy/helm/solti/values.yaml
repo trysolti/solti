@@ -1,0 +1,179 @@
+# solti Helm chart values (solti-oss spec §10.2). Every built-in
+# stateful service (postgres/redis/objectstore/registry2) has an
+# `external` switch — the existingCloudServices mode (decision B-4).
+
+# --- §3.1 deployment block (single cloud, decision B-3) ---
+deployment:
+  cloud: gcp # gcp | aws | azure | fake (fake = e2e/no-cloud, provisions nothing)
+  region: ""
+  project_id: ""
+  vm:
+    image: stock # baked | stock (§7.4)
+    image_family: solti-worker-1
+    disk_gb: 50
+    spot: true
+
+# --- §3.3 storage ---
+storage:
+  provider: builtin # builtin | gcs | s3compat (gcs needs the gcp pass)
+  bucket: solti
+  prefix: solti-workspaces
+  # Empty endpoint + builtin → derived from the bundled objectstore.
+  # External (existingCloudServices): set provider/endpoint/keys here or
+  # via existing secrets (storage.access_key/secret_key).
+  endpoint: ""
+  access_key: ""
+  secret_key: ""
+
+# --- §3.4 registry ---
+registry:
+  provider: builtin # builtin | oci
+  repository: ""
+  # Empty endpoint + builtin → derived from the bundled registry:2.
+  endpoint: ""
+  username: ""
+  password: ""
+  # Pull-through upstream for the bundled registry:2 (read-only; empty
+  # disables proxy mode).
+  proxy_remote_url: https://registry-1.docker.io
+
+router:
+  kind: fixed_region_spot # fixed_region_spot | scarcity_intra_cloud (§3.5)
+  scarcity:
+    base_url: ""
+    api_key_env: SCARCITY_API_KEY
+
+# --- §4 auth / §12 sealing secrets (generated when empty) ---
+auth:
+  password_login: true
+  jwt_secret: "" # ≥32 bytes; generated via randAlphaNum when empty
+security:
+  secrets_key: "" # ≥32 bytes; generated via randAlphaNum when empty
+
+# --- public URLs (derived from ingress when set there) ---
+server:
+  public_url: "" # e.g. https://solti.example.com (SOLTI_API_URL, §7.2)
+gateway:
+  public_ws_url: "" # e.g. wss://solti.example.com/tunnel (§7.2 bundle)
+
+# --- §5 declarative first-boot bootstrap (B-2) ---
+bootstrap:
+  enabled: true
+  allow_reapply: false
+  user_email: admin@example.com
+  user_password: "" # REQUIRED for enabled bootstrap (or reference a secret)
+  existing_password_secret: "" # secret providing bootstrap-user-password
+  org_name: Main Org
+  org_slug: main-org
+  project_name: default
+  project_slug: default
+  api_key_name: bootstrap-key
+
+# --- §10.2 components (HPA bounds per spec) ---
+components:
+  api:
+    replicas: 1
+    minReplicas: 1
+    maxReplicas: 5
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  scheduler:
+    replicas: 1
+    minReplicas: 1
+    maxReplicas: 3
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  sessionGateway:
+    replicas: 1
+    minReplicas: 1
+    maxReplicas: 5
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  dashboard:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 25m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+
+# --- images ---
+images:
+  registry: ghcr.io/solti-oss
+  tag: "" # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+# --- built-in stateful services (§10.2 defaults; B-4) ---
+postgres:
+  builtin:
+    enabled: true
+    image: postgres:18
+    storage: 5Gi
+    password: "" # generated when empty
+  external:
+    enabled: false
+    host: ""
+    port: 5432
+    database: solti
+    user: solti
+    password: ""
+    existing_password_secret: "" # secret providing postgres-password
+
+redis:
+  builtin:
+    enabled: true
+    image: redis:8-alpine
+  external:
+    enabled: false
+    addr: "" # redis://host:6379/
+
+objectstore:
+  builtin:
+    enabled: true
+    image: rustfs/rustfs # §3.3 drop-in; minio/minio was stripped upstream
+    storage: 5Gi
+  external:
+    enabled: false
+    endpoint: ""
+    access_key: ""
+    secret_key: ""
+
+registry2:
+  builtin:
+    enabled: true
+    image: registry:2
+    storage: 2Gi
+    proxy_remote_url: https://registry-1.docker.io
+  external:
+    enabled: false
+    endpoint: ""
+
+# --- ingress (§10.2 single hostname/TLS story) ---
+ingress:
+  enabled: true
+  className: traefik # k3s default
+  host: solti.local
+  tls:
+    enabled: false
+    secret: ""
+
+# --- scheduler tuning ---
+scheduler:
+  tick: 5s

@@ -1,0 +1,102 @@
+{{/* §10.2 ingress: single hostname. Paths route to dashboard (SPA),
+api (REST/§7.2/§7.3/§3.4 /v2 proxy) and the session-gateway WebSocket
+endpoints. TLS terminates at the ingress (§12). */}}
+{{- if .Values.ingress.enabled }}
+{{- $fullname := include "solti.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "solti.labels" . | nindent 4 }}
+  annotations:
+    {{- if not .Values.ingress.tls.enabled }}
+    traefik.ingress.kubernetes.io/service.scheme: http
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host }}
+      secretName: {{ .Values.ingress.tls.secret }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          # §7.3 WebSocket endpoints → session-gateway.
+          - path: /tunnel
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullname }}-session-gateway
+                port:
+                  number: 8090
+          - path: /view
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullname }}-session-gateway
+                port:
+                  number: 8090
+          # API surface: REST (/v1), CLI flow (/auth), §7.2/§7.3 VM
+          # paths (/internal), §3.4 registry pull proxy (/v2), health.
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          - path: /internal
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          - path: /v2
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          - path: /healthz
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          - path: /readyz
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          - path: /metrics
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullname }}-api
+                port:
+                  number: 8080
+          # Everything else → dashboard SPA (react-router fallback).
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-dashboard
+                port:
+                  number: 80
+{{- end }}

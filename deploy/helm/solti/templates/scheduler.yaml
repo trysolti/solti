@@ -1,0 +1,113 @@
+{{/* solti-scheduler (§8): tick loop, SKIP LOCKED claiming, Redis
+locks/cooldowns (multi-replica safe per §10.2). HPA scheduler 1→3. */}}
+{{- $fullname := include "solti.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-scheduler
+  labels:
+    {{- include "solti.componentLabels" (dict "root" . "component" "scheduler") | nindent 4 }}
+spec:
+  replicas: {{ .Values.components.scheduler.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "solti.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: scheduler
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "solti.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: scheduler
+    spec:
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z {{ $fullname }}-postgres 5432 >/dev/null 2>&1; do sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+      containers:
+        - name: scheduler
+          image: {{ include "solti.image" (dict "root" . "repo" "solti-scheduler") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: SOLTI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: database-url
+            - name: SOLTI_REDIS_ADDR
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: redis-addr
+            - name: SOLTI_SERVER_PUBLIC_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fullname }}
+                  key: public-url
+            - name: SOLTI_DEPLOYMENT_CLOUD
+              value: {{ .Values.deployment.cloud }}
+            {{- with .Values.deployment.region }}
+            - name: SOLTI_DEPLOYMENT_REGION
+              value: {{ . }}
+            {{- end }}
+            {{- with .Values.deployment.project_id }}
+            - name: SOLTI_DEPLOYMENT_PROJECT_ID
+              value: {{ . }}
+            {{- end }}
+            - name: SOLTI_DEPLOYMENT_VM_IMAGE
+              value: {{ .Values.deployment.vm.image }}
+            - name: SOLTI_DEPLOYMENT_VM_IMAGE_FAMILY
+              value: {{ .Values.deployment.vm.image_family }}
+            - name: SOLTI_DEPLOYMENT_VM_DISK_GB
+              value: {{ .Values.deployment.vm.disk_gb | quote }}
+            {{- if not .Values.deployment.vm.spot }}
+            - name: SOLTI_DEPLOYMENT_VM_SPOT
+              value: "false"
+            {{- end }}
+            - name: SOLTI_SCHEDULER_TICK
+              value: {{ .Values.scheduler.tick }}
+          ports:
+            - name: health
+              containerPort: 8091
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.components.scheduler.resources | nindent 12 }}
+{{- if gt (.Values.components.scheduler.maxReplicas | int) (.Values.components.scheduler.replicas | int) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $fullname }}-scheduler
+  labels:
+    {{- include "solti.componentLabels" (dict "root" . "component" "scheduler") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $fullname }}-scheduler
+  minReplicas: {{ .Values.components.scheduler.minReplicas }}
+  maxReplicas: {{ .Values.components.scheduler.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+{{- end }}

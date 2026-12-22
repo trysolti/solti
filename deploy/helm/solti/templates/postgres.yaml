@@ -1,0 +1,91 @@
+{{/* §10.2 built-in Postgres 18 (StatefulSet + headless Service + PVC);
+switch to external via postgres.external.enabled (B-4). */}}
+{{- if .Values.postgres.builtin.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "solti.fullname" . }}-postgres
+  labels:
+    {{- include "solti.componentLabels" (dict "root" . "component" "postgres") | nindent 4 }}
+spec:
+  serviceName: {{ include "solti.fullname" . }}-postgres
+  replicas: 1 # §10.1/§10.2: single built-in Postgres
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "solti.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "solti.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.builtin.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: solti
+            - name: POSTGRES_DB
+              value: solti
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "solti.fullname" . }}
+                  key: postgres-password
+          ports:
+            - name: pg
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "solti", "-d", "solti"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "solti", "-d", "solti"]
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          volumeMounts:
+            - name: pgdata
+              # postgres:18 stores data under /var/lib/postgresql (PGDATA
+              # at /var/lib/postgresql/18/docker).
+              mountPath: /var/lib/postgresql
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+        labels:
+          {{- include "solti.componentLabels" (dict "root" . "component" "postgres") | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.postgres.builtin.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "solti.fullname" . }}-postgres
+  labels:
+    {{- include "solti.componentLabels" (dict "root" . "component" "postgres") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "solti.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+{{- end }}

@@ -1,0 +1,44 @@
+# values-ci.yaml — k3d G-PACK proof values (solti-oss spec §10.2/§13):
+# built-in mode with locally-built images, short probes, and the
+# no-cloud fake provider. Real deployments use values.yaml defaults
+# (or their own file) — this file is for the harness only.
+
+deployment:
+  cloud: fake # scriptable provider; provisions nothing (no cloud calls)
+  region: local-1
+  project_id: local
+
+bootstrap:
+  enabled: true
+  user_email: admin@example.com
+  # Explicit for the proof (the secret is generated when empty).
+  user_password: solti-k3s-proof-password
+
+images:
+  registry: "" # local images are referenced bare, see per-component sets
+  tag: local
+  pullPolicy: Never # imported into the k3d cluster; never pull
+
+# Local images are built bare (solti-api:local) — override the registry
+# prefix per image via componentImage overrides is not needed when the
+# registry prefix is empty.
+# NOTE: `images.registry: ""` yields `/:solti-api:local` via the
+# solti.image helper, so the harness builds/imports the SAME names the
+# chart renders (see tools/k3s-e2e.sh): it trims the leading "/:".
+
+postgres:
+  builtin:
+    storage: 1Gi
+objectstore:
+  builtin:
+    storage: 1Gi
+registry2:
+  builtin:
+    storage: 1Gi
+
+ingress:
+  enabled: true
+  className: traefik
+  host: solti.local
+  tls:
+    enabled: false
