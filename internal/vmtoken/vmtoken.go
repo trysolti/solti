@@ -73,7 +73,7 @@ func NewStore(backend Backend) *Store { return &Store{backend: backend, now: tim
 // once and goes into the VM user-data payload (§7.2); only its SHA-256
 // is stored.
 func (s *Store) Mint(ctx context.Context, sessionID string, ttl time.Duration) (string, error) {
-	if ttl <= 0 {
+	if ttl == 0 {
 		ttl = DefaultTTL
 	}
 	clear, hash, err := newToken()

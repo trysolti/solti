@@ -8,10 +8,12 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/solti-oss/solti/internal/secretsbox"
 )
@@ -179,6 +181,7 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 		ORDER BY created_at DESC, id LIMIT 100
 	`, projectID)
 	if err != nil {
+		slog.ErrorContext(r.Context(), "session list query failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, errJSON("session list failed"))
 		return
 	}
@@ -187,10 +190,15 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 	for rows.Next() {
 		var sess agentSessionJSON
 		var vm, costEstimate, tmpl json.RawMessage
-		if err := rows.Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &sess.Error,
+		var sessErr pgtype.Text
+		if err := rows.Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &sessErr,
 			&sess.DispatchedAt, &sess.StartedAt, &sess.FinishedAt, &sess.IdleSince, &sess.CreatedAt); err != nil {
+			slog.ErrorContext(r.Context(), "session scan failed", "err", err)
 			writeJSON(w, http.StatusInternalServerError, errJSON("session scan failed"))
 			return
+		}
+		if sessErr.Valid {
+			sess.Error = sessErr.String
 		}
 		sess.Template = tmpl
 		sess.VM = vm
@@ -214,11 +222,12 @@ func (s *Server) handleGetAgentSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var sess agentSessionJSON
 	var vm, costEstimate, tmpl json.RawMessage
+	var sessErr pgtype.Text
 	err = s.pool.QueryRow(r.Context(), `
 		SELECT id, state, template, vm, cost_estimate, error,
 		       dispatched_at, started_at, finished_at, idle_since, created_at
 		FROM agent_sessions WHERE id = $1 AND project_id = $2
-	`, r.PathValue("sessionID"), projectID).Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &sess.Error,
+	`, r.PathValue("sessionID"), projectID).Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &sessErr,
 		&sess.DispatchedAt, &sess.StartedAt, &sess.FinishedAt, &sess.IdleSince, &sess.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, errJSON("session not found"))
@@ -227,6 +236,9 @@ func (s *Server) handleGetAgentSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errJSON("session read failed"))
 		return
+	}
+	if sessErr.Valid {
+		sess.Error = sessErr.String
 	}
 	sess.Template = tmpl
 	sess.VM = vm

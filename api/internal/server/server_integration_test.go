@@ -16,30 +16,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/solti-oss/solti/api/internal/auth"
 	"github.com/solti-oss/solti/api/internal/bootstrap"
 	"github.com/solti-oss/solti/internal/db"
 )
 
-func newTestServer(t *testing.T) (*httptest.Server, *auth.TokenIssuer) {
+// applyBootstrapFixture runs the §5 declarative bootstrap env fixture
+// (1 user/1 org/1 project, §5.2).
+func applyBootstrapFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	dsn := os.Getenv("SOLTI_TEST_BOOTSTRAP_DSN")
-	if dsn == "" {
-		t.Fatal("SOLTI_TEST_BOOTSTRAP_DSN not set; run via make test-integration")
-	}
-	ctx := context.Background()
-	pool, err := db.Open(ctx, dsn)
-	if err != nil {
-		t.Fatalf("db.Open error = %v", err)
-	}
-	t.Cleanup(pool.Close)
-	if err := db.Migrate(ctx, pool); err != nil {
-		t.Fatalf("db.Migrate error = %v", err)
-	}
-	if _, err := pool.Exec(ctx, `TRUNCATE bootstrap_state, api_keys, projects, org_members, orgs, users CASCADE`); err != nil {
-		t.Fatalf("truncate: %v", err)
-	}
-
 	env := map[string]string{
 		"SOLTI_BOOTSTRAP_USER_EMAIL":    "admin@example.com",
 		"SOLTI_BOOTSTRAP_USER_PASSWORD": "login-test-password",
@@ -54,15 +40,76 @@ func newTestServer(t *testing.T) (*httptest.Server, *auth.TokenIssuer) {
 	if _, err := runner.Run(ctx, pool, decl, func(k string) string { return env[k] }, nil); err != nil {
 		t.Fatalf("bootstrap.Run error = %v", err)
 	}
+}
+
+func newTestServer(t *testing.T) (*httptest.Server, *auth.TokenIssuer, *pgxpool.Pool) {
+	t.Helper()
+	dsn := os.Getenv("SOLTI_TEST_BOOTSTRAP_DSN")
+	if dsn == "" {
+		t.Fatal("SOLTI_TEST_BOOTSTRAP_DSN not set; run via make test-integration")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("db.Open error = %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatalf("db.Migrate error = %v", err)
+	}
+	if _, err := pool.Exec(ctx, `TRUNCATE bootstrap_state, api_keys, agent_sessions, session_events,
+		workspace_volumes, cron_agent_sessions, cron_agent_session_runs, vm_tokens,
+		projects, org_members, orgs, users CASCADE`); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+
+	applyBootstrapFixture(t, ctx, pool)
 
 	tokens, err := auth.NewTokenIssuer([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatalf("NewTokenIssuer error = %v", err)
 	}
-	srv := New(pool, tokens, auth.NewMemoryCLIAuthStore())
+	return newTestServerWithOpts(t, nil, tokens)
+}
+
+// newTestServerWithOpts builds the fixture server; a nil pool opens a
+// fresh one from SOLTI_TEST_BOOTSTRAP_DSN (with migrations + truncate +
+// bootstrap).
+func newTestServerWithOpts(t *testing.T, pool *pgxpool.Pool, tokens *auth.TokenIssuer, opts ...Option) (*httptest.Server, *auth.TokenIssuer, *pgxpool.Pool) {
+	t.Helper()
+	if pool == nil {
+		dsn := os.Getenv("SOLTI_TEST_BOOTSTRAP_DSN")
+		if dsn == "" {
+			t.Fatal("SOLTI_TEST_BOOTSTRAP_DSN not set; run via make test-integration")
+		}
+		ctx := context.Background()
+		var err error
+		pool, err = db.Open(ctx, dsn)
+		if err != nil {
+			t.Fatalf("db.Open error = %v", err)
+		}
+		t.Cleanup(pool.Close)
+		if err := db.Migrate(ctx, pool); err != nil {
+			t.Fatalf("db.Migrate error = %v", err)
+		}
+		if _, err := pool.Exec(ctx, `TRUNCATE bootstrap_state, api_keys, agent_sessions, session_events,
+			workspace_volumes, cron_agent_sessions, cron_agent_session_runs, vm_tokens,
+			projects, org_members, orgs, users CASCADE`); err != nil {
+			t.Fatalf("truncate: %v", err)
+		}
+		applyBootstrapFixture(t, ctx, pool)
+	}
+	if tokens == nil {
+		var err error
+		tokens, err = auth.NewTokenIssuer([]byte("0123456789abcdef0123456789abcdef"))
+		if err != nil {
+			t.Fatalf("NewTokenIssuer error = %v", err)
+		}
+	}
+	srv := New(pool, tokens, auth.NewMemoryCLIAuthStore(), opts...)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts, tokens
+	return ts, tokens, pool
 }
 
 func postJSON(t *testing.T, url string, body any, headers map[string]string) (*http.Response, map[string]any) {
@@ -88,8 +135,39 @@ func postJSON(t *testing.T, url string, body any, headers map[string]string) (*h
 	return resp, out
 }
 
+// sendJSON is the generic request helper behind postJSON/doJSON.
+func sendJSON(t *testing.T, method, url string, body any, headers map[string]string) (*http.Response, map[string]any) {
+	t.Helper()
+	var reader *bytes.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		reader = bytes.NewReader(raw)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("do request: %v", err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		// Tolerate non-object bodies (array list responses, empty bodies).
+		out = nil
+	}
+	return resp, out
+}
+
 func TestIntegrationLoginRefreshSummary(t *testing.T) {
-	ts, _ := newTestServer(t)
+	ts, _, _ := newTestServer(t)
 
 	t.Run("wrong password rejected", func(t *testing.T) {
 		resp, _ := postJSON(t, ts.URL+"/v1/auth/login",
@@ -174,7 +252,7 @@ func TestIntegrationLoginRefreshSummary(t *testing.T) {
 }
 
 func TestIntegrationCLIPKCELoopbackFlow(t *testing.T) {
-	ts, tokens := newTestServer(t)
+	ts, tokens, _ := newTestServer(t)
 
 	// Login to get an approver token.
 	_, out := postJSON(t, ts.URL+"/v1/auth/login",
@@ -265,7 +343,7 @@ func redirectBetween(s, start, end string) string {
 }
 
 func TestIntegrationReplayThrottled(t *testing.T) {
-	ts, _ := newTestServer(t)
+	ts, _, _ := newTestServer(t)
 	// Hammer wrong-password logins past the fixed window limit.
 	for i := 0; i < 12; i++ {
 		resp, _ := postJSON(t, ts.URL+"/v1/auth/login",
