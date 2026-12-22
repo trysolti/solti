@@ -130,7 +130,10 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	if rdb.Enabled() {
 		opts = append(opts, server.WithLoginThrottle(server.NewRedisThrottle(rdb, 10, time.Minute)))
 	}
-	handler := server.New(pool, tokens, auth.NewMemoryCLIAuthStore(), opts...)
+	// CLI PKCE flow (§4): the DB-backed store shares pending starts and
+	// single-use codes across replicas (§4 CLIAuthStore "production
+	// backings persist across API replicas").
+	handler := server.New(pool, tokens, auth.NewPGCLIAuthStore(pool), opts...)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
