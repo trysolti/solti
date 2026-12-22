@@ -147,6 +147,9 @@ func run(cfg *config.Config, bootstrapOnly bool, logger *slog.Logger) error {
 		server.WithRegistry(registryProv),
 		server.WithGatewayWSURL(cfg.Gateway.PublicWSURL),
 		server.WithMetrics(metricsSet),
+		// §9.1 tunnel auto-dispatch lookups are HMAC-signed with the
+		// shared §4 secret (the session-gateway signs, the api verifies).
+		server.WithSigningSecret(secret),
 	}
 	if rdb.Enabled() {
 		opts = append(opts, server.WithLoginThrottle(server.NewRedisThrottle(rdb, 10, time.Minute)))
