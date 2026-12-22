@@ -15,9 +15,9 @@ import (
 
 	"github.com/solti-oss/solti/api/internal/auth"
 	"github.com/solti-oss/solti/api/internal/bootstrap"
-	"github.com/solti-oss/solti/api/internal/config"
-	"github.com/solti-oss/solti/api/internal/db"
 	"github.com/solti-oss/solti/api/internal/server"
+	"github.com/solti-oss/solti/internal/config"
+	"github.com/solti-oss/solti/internal/db"
 )
 
 func main() {

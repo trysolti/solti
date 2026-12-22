@@ -1,0 +1,420 @@
+// Package config loads the solti control-plane runtime configuration
+// (solti-oss spec §3.1): a YAML file (--config /etc/solti/config.yaml),
+// every key overridable by env `SOLTI_` + upper-snake path (e.g.
+// SOLTI_DEPLOYMENT_CLOUD → deployment.cloud).
+//
+// The package lives at module-root internal/ (not api/internal/) because
+// solti-api, solti-scheduler and the CLI all consume the same §3.1
+// blocks (deployment/storage/registry/router/cost). Boot fail-fast rules
+// (§3.1): two clouds configured, router.kind=scarcity_intra_cloud
+// without endpoint + key, external storage/registry missing required
+// fields. The Scarcity *reachability* probe runs where the router is
+// constructed (see internal/provider/router), since it needs network I/O.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the full §3.1 configuration surface of the solti control
+// plane.
+type Config struct {
+	Server     ServerConfig     `yaml:"server"`
+	Deployment DeploymentConfig `yaml:"deployment"`
+	Storage    StorageConfig    `yaml:"storage"`
+	Registry   RegistryConfig   `yaml:"registry"`
+	Router     RouterConfig     `yaml:"router"`
+	Auth       AuthConfig       `yaml:"auth"`
+	Cost       CostConfig       `yaml:"cost"`
+	Telemetry  TelemetryConfig  `yaml:"telemetry"`
+	// Gateway is additive beyond §3.1 (the spec's config schema has no
+	// gateway block): the public WSS URL handed to VMs inside the
+	// bootstrap bundle (§7.2). Empty = bundle carries the join token
+	// only.
+	Gateway GatewayConfig `yaml:"gateway"`
+	// Security carries the env NAME of the AES-256-GCM key used to
+	// seal session env values at rest (§12 names SOLTI_SECRETS_KEY).
+	Security SecurityConfig `yaml:"security"`
+}
+
+// ServerConfig carries listen address and the Postgres DSN.
+type ServerConfig struct {
+	Listen string `yaml:"listen"` // default ":8080"
+	DB     string `yaml:"db"`     // Postgres DSN; env SOLTI_DATABASE_URL
+}
+
+// DeploymentConfig is the §3.1 deployment block: exactly one cloud
+// (Host VM / Cluster attached IAM, decision B-3 — zero Connections/WIF).
+type DeploymentConfig struct {
+	Cloud     string   `yaml:"cloud"`      // gcp | aws | azure
+	Region    string   `yaml:"region"`     // FixedRegionSpotRouter home region
+	ProjectID string   `yaml:"project_id"` // provider-specific host project/account/subscription id
+	VM        VMConfig `yaml:"vm"`
+}
+
+// VMConfig mirrors deployment.vm (§3.1): worker image selection (§7.4).
+type VMConfig struct {
+	Image       string `yaml:"image"`        // baked | stock
+	ImageFamily string `yaml:"image_family"` // baked family name; stock ignores this
+	DiskGB      int    `yaml:"disk_gb"`
+	// Spot is *bool so unset keeps the §3.1 default (true).
+	Spot *bool `yaml:"spot"`
+}
+
+// ImageMode values for deployment.vm.image (§7.4).
+const (
+	ImageModeBaked = "baked"
+	ImageModeStock = "stock"
+)
+
+// SpotEnabled reports the effective deployment.vm.spot value (default true).
+func (v VMConfig) SpotEnabled() bool {
+	return v.Spot == nil || *v.Spot
+}
+
+// StorageConfig mirrors the storage: block (§3.1, §3.3). builtin = the
+// Compose/Helm bundled MinIO exposed as s3compat; external providers use
+// Host-IAM-derived credentials, never static user keys.
+type StorageConfig struct {
+	Provider string `yaml:"provider"` // builtin | gcs | s3 | azblob | s3compat
+	Bucket   string `yaml:"bucket"`   // required when provider != builtin
+	Prefix   string `yaml:"prefix"`   // default solti-workspaces
+	Endpoint string `yaml:"endpoint"` // only for s3compat
+}
+
+// RegistryConfig mirrors the registry: block (§3.1, §3.4). builtin = the
+// bundled registry:2 exposed as oci.
+type RegistryConfig struct {
+	Provider   string `yaml:"provider"`   // builtin | gar | ecr | acr | oci
+	Repository string `yaml:"repository"` // required when provider != builtin
+}
+
+// RouterConfig mirrors the router: block (§3.5).
+type RouterConfig struct {
+	Kind     string         `yaml:"kind"` // fixed_region_spot | scarcity_intra_cloud
+	Scarcity ScarcityConfig `yaml:"scarcity"`
+}
+
+// ScarcityConfig points at the Standalone Scarcity REST API. The key is
+// referenced by env-var NAME; the value is never inlined (§3.1).
+type ScarcityConfig struct {
+	BaseURL   string `yaml:"base_url"`
+	APIKeyEnv string `yaml:"api_key_env"`
+}
+
+// CostConfig mirrors the cost: block (§3.1, §11): bundled static price
+// table or "url:<json-url>" override of estimated cloud-cost data.
+type CostConfig struct {
+	PriceTable string `yaml:"price_table"` // bundled | url:<json-url>
+}
+
+// TelemetryConfig mirrors the telemetry: block (§3.1, §12).
+type TelemetryConfig struct {
+	Prometheus bool `yaml:"prometheus"`
+}
+
+// GatewayConfig is additive (see Config.Gateway).
+type GatewayConfig struct {
+	PublicWSURL string `yaml:"public_ws_url"` // e.g. wss://gw.example.com/tunnel
+}
+
+// SecurityConfig names the env var holding the session-secrets key (§12).
+type SecurityConfig struct {
+	SecretsKeyEnv string `yaml:"secrets_key_env"` // default SOLTI_SECRETS_KEY
+}
+
+// AuthConfig mirrors the auth: block of spec §3.1.
+type AuthConfig struct {
+	// PasswordLogin is *bool: unset YAML/env defaults to true (spec §3.1);
+	// only an explicit false disables it.
+	PasswordLogin *bool      `yaml:"password_login"`
+	OIDC          OIDCConfig `yaml:"oidc"`           // optional external OIDC (B-2)
+	JWTSecretEnv  string     `yaml:"jwt_secret_env"` // default SOLTI_JWT_SECRET
+}
+
+// PasswordLoginEnabled reports the effective password_login value.
+func (a AuthConfig) PasswordLoginEnabled() bool {
+	return a.PasswordLogin == nil || *a.PasswordLogin
+}
+
+// OIDCConfig is the optional external IdP block; secrets come from env
+// names, never inline values.
+type OIDCConfig struct {
+	Enabled         bool   `yaml:"enabled"`
+	Issuer          string `yaml:"issuer"`
+	ClientID        string `yaml:"client_id"`
+	ClientSecretEnv string `yaml:"client_secret_env"`
+}
+
+// Defaults fills zero values with the spec defaults (§3.1).
+func (c *Config) Defaults() {
+	if c.Server.Listen == "" {
+		c.Server.Listen = ":8080"
+	}
+	if c.Auth.JWTSecretEnv == "" {
+		c.Auth.JWTSecretEnv = "SOLTI_JWT_SECRET"
+	}
+	if c.Deployment.VM.Image == "" {
+		c.Deployment.VM.Image = ImageModeStock
+	}
+	if c.Deployment.VM.ImageFamily == "" {
+		c.Deployment.VM.ImageFamily = "solti-worker-1"
+	}
+	if c.Deployment.VM.DiskGB == 0 {
+		c.Deployment.VM.DiskGB = 50
+	}
+	if c.Storage.Provider == "" {
+		c.Storage.Provider = "builtin"
+	}
+	if c.Storage.Prefix == "" {
+		c.Storage.Prefix = "solti-workspaces"
+	}
+	if c.Registry.Provider == "" {
+		c.Registry.Provider = "builtin"
+	}
+	if c.Router.Kind == "" {
+		c.Router.Kind = "fixed_region_spot"
+	}
+	if c.Cost.PriceTable == "" {
+		c.Cost.PriceTable = "bundled"
+	}
+	if c.Security.SecretsKeyEnv == "" {
+		c.Security.SecretsKeyEnv = "SOLTI_SECRETS_KEY"
+	}
+}
+
+// Validate fails fast on a config the control plane cannot honor (§3.1
+// boot rules). A deployment with deployment.cloud unset is accepted (the
+// listed boot rules do not require it) but any provider-dependent
+// operation will refuse to run without it.
+func (c *Config) Validate() error {
+	if c.Server.DB == "" {
+		return fmt.Errorf("config: server.db (SOLTI_DATABASE_URL) is required")
+	}
+	if c.Auth.OIDC.Enabled {
+		if c.Auth.OIDC.Issuer == "" || c.Auth.OIDC.ClientID == "" || c.Auth.OIDC.ClientSecretEnv == "" {
+			return fmt.Errorf("config: auth.oidc.enabled requires issuer, client_id, client_secret_env")
+		}
+	}
+	if !c.Auth.PasswordLoginEnabled() && !c.Auth.OIDC.Enabled {
+		return fmt.Errorf("config: password_login=false requires auth.oidc.enabled=true")
+	}
+	if c.Deployment.Cloud != "" {
+		switch c.Deployment.Cloud {
+		case "gcp", "aws", "azure":
+		default:
+			return fmt.Errorf("config: deployment.cloud must be gcp, aws or azure (exactly one; no cross-cloud)")
+		}
+		if c.Deployment.Region == "" {
+			return fmt.Errorf("config: deployment.region is required when deployment.cloud is set")
+		}
+		if c.Deployment.ProjectID == "" {
+			return fmt.Errorf("config: deployment.project_id is required when deployment.cloud is set")
+		}
+		switch c.Deployment.VM.Image {
+		case ImageModeBaked, ImageModeStock:
+		default:
+			return fmt.Errorf("config: deployment.vm.image must be baked or stock")
+		}
+	}
+	switch c.Storage.Provider {
+	case "", "builtin", "gcs", "s3", "azblob", "s3compat":
+	default:
+		return fmt.Errorf("config: storage.provider must be builtin, gcs, s3, azblob or s3compat")
+	}
+	if c.Storage.Provider != "" && c.Storage.Provider != "builtin" && c.Storage.Bucket == "" {
+		return fmt.Errorf("config: storage.bucket is required when storage.provider is %q", c.Storage.Provider)
+	}
+	switch c.Registry.Provider {
+	case "", "builtin", "gar", "ecr", "acr", "oci":
+	default:
+		return fmt.Errorf("config: registry.provider must be builtin, gar, ecr, acr or oci")
+	}
+	if c.Registry.Provider != "" && c.Registry.Provider != "builtin" && c.Registry.Repository == "" {
+		return fmt.Errorf("config: registry.repository is required when registry.provider is %q", c.Registry.Provider)
+	}
+	switch c.Router.Kind {
+	case "", "fixed_region_spot", "scarcity_intra_cloud":
+	default:
+		return fmt.Errorf("config: router.kind must be fixed_region_spot or scarcity_intra_cloud")
+	}
+	if c.Router.Kind == "scarcity_intra_cloud" {
+		if c.Router.Scarcity.BaseURL == "" || c.Router.Scarcity.APIKeyEnv == "" {
+			return fmt.Errorf("config: router.kind=scarcity_intra_cloud requires router.scarcity.base_url and router.scarcity.api_key_env")
+		}
+	}
+	if c.Cost.PriceTable != "bundled" && !strings.HasPrefix(c.Cost.PriceTable, "url:") {
+		return fmt.Errorf("config: cost.price_table must be bundled or url:<json-url>")
+	}
+	return nil
+}
+
+// JWTSecret resolves the HS256 secret from the configured env var name.
+func (c *Config) JWTSecret() ([]byte, error) {
+	v := os.Getenv(c.Auth.JWTSecretEnv)
+	if v == "" {
+		return nil, fmt.Errorf("config: %s is not set (compose/helm generate one; local runs must export it)", c.Auth.JWTSecretEnv)
+	}
+	return []byte(v), nil
+}
+
+// SecretsKey resolves the AES-256-GCM session-secrets key (§12) from the
+// configured env var name.
+func (c *Config) SecretsKey() ([]byte, error) {
+	v := os.Getenv(c.Security.SecretsKeyEnv)
+	if v == "" {
+		return nil, fmt.Errorf("config: %s is not set (required to store session env values sealed at rest)", c.Security.SecretsKeyEnv)
+	}
+	return []byte(v), nil
+}
+
+// ScarcityAPIKey resolves the sk_ key VALUE from the configured env var
+// NAME (§3.1: "name of env var holding the sk_ key; never inline").
+func (c *Config) ScarcityAPIKey() (string, error) {
+	v := os.Getenv(c.Router.Scarcity.APIKeyEnv)
+	if v == "" {
+		return "", fmt.Errorf("config: %s is not set (scarcity router key)", c.Router.Scarcity.APIKeyEnv)
+	}
+	return v, nil
+}
+
+// Load reads the YAML file at path (optional), applies SOLTI_ env
+// overrides, fills defaults, and validates.
+func Load(path string) (*Config, error) {
+	cfg := &Config{}
+	if path != "" {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("config: read %s: %w", path, err)
+		}
+		if err := yaml.Unmarshal(body, cfg); err != nil {
+			return nil, fmt.Errorf("config: parse %s: %w", path, err)
+		}
+	}
+	cfg.applyEnvOverrides()
+	cfg.Defaults()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// applyEnvOverrides maps SOLTI_ + upper-snake keys onto the struct.
+// Keys are resolved against the known field paths so that
+// SOLTI_DATABASE_URL and SOLTI_SERVER_DB both work.
+func (c *Config) applyEnvOverrides() {
+	if v := os.Getenv("SOLTI_SERVER_LISTEN"); v != "" {
+		c.Server.Listen = v
+	}
+	if v := os.Getenv("SOLTI_DATABASE_URL"); v != "" {
+		c.Server.DB = v
+	}
+	if v := os.Getenv("SOLTI_SERVER_DB"); v != "" {
+		c.Server.DB = v
+	}
+	if v := os.Getenv("SOLTI_AUTH_JWT_SECRET_ENV"); v != "" {
+		c.Auth.JWTSecretEnv = v
+	}
+	if os.Getenv("SOLTI_AUTH_PASSWORD_LOGIN") != "" {
+		v := truthy(os.Getenv("SOLTI_AUTH_PASSWORD_LOGIN"))
+		c.Auth.PasswordLogin = &v
+	}
+	if os.Getenv("SOLTI_AUTH_OIDC_ENABLED") != "" {
+		c.Auth.OIDC.Enabled = truthy(os.Getenv("SOLTI_AUTH_OIDC_ENABLED"))
+	}
+	if v := os.Getenv("SOLTI_AUTH_OIDC_ISSUER"); v != "" {
+		c.Auth.OIDC.Issuer = v
+	}
+	if v := os.Getenv("SOLTI_AUTH_OIDC_CLIENT_ID"); v != "" {
+		c.Auth.OIDC.ClientID = v
+	}
+	if v := os.Getenv("SOLTI_AUTH_OIDC_CLIENT_SECRET_ENV"); v != "" {
+		c.Auth.OIDC.ClientSecretEnv = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_CLOUD"); v != "" {
+		c.Deployment.Cloud = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_REGION"); v != "" {
+		c.Deployment.Region = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_PROJECT_ID"); v != "" {
+		c.Deployment.ProjectID = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_IMAGE"); v != "" {
+		c.Deployment.VM.Image = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_IMAGE_FAMILY"); v != "" {
+		c.Deployment.VM.ImageFamily = v
+	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_DISK_GB"); v != "" {
+		if n := atoi(v); n > 0 {
+			c.Deployment.VM.DiskGB = n
+		}
+	}
+	if os.Getenv("SOLTI_DEPLOYMENT_VM_SPOT") != "" {
+		v := truthy(os.Getenv("SOLTI_DEPLOYMENT_VM_SPOT"))
+		c.Deployment.VM.Spot = &v
+	}
+	if v := os.Getenv("SOLTI_STORAGE_PROVIDER"); v != "" {
+		c.Storage.Provider = v
+	}
+	if v := os.Getenv("SOLTI_STORAGE_BUCKET"); v != "" {
+		c.Storage.Bucket = v
+	}
+	if v := os.Getenv("SOLTI_STORAGE_PREFIX"); v != "" {
+		c.Storage.Prefix = v
+	}
+	if v := os.Getenv("SOLTI_STORAGE_ENDPOINT"); v != "" {
+		c.Storage.Endpoint = v
+	}
+	if v := os.Getenv("SOLTI_REGISTRY_PROVIDER"); v != "" {
+		c.Registry.Provider = v
+	}
+	if v := os.Getenv("SOLTI_REGISTRY_REPOSITORY"); v != "" {
+		c.Registry.Repository = v
+	}
+	if v := os.Getenv("SOLTI_ROUTER_KIND"); v != "" {
+		c.Router.Kind = v
+	}
+	if v := os.Getenv("SOLTI_ROUTER_SCARCITY_BASE_URL"); v != "" {
+		c.Router.Scarcity.BaseURL = v
+	}
+	if v := os.Getenv("SOLTI_ROUTER_SCARCITY_API_KEY_ENV"); v != "" {
+		c.Router.Scarcity.APIKeyEnv = v
+	}
+	if v := os.Getenv("SOLTI_COST_PRICE_TABLE"); v != "" {
+		c.Cost.PriceTable = v
+	}
+	if os.Getenv("SOLTI_TELEMETRY_PROMETHEUS") != "" {
+		c.Telemetry.Prometheus = truthy(os.Getenv("SOLTI_TELEMETRY_PROMETHEUS"))
+	}
+	if v := os.Getenv("SOLTI_GATEWAY_PUBLIC_WS_URL"); v != "" {
+		c.Gateway.PublicWSURL = v
+	}
+	if v := os.Getenv("SOLTI_SECURITY_SECRETS_KEY_ENV"); v != "" {
+		c.Security.SecretsKeyEnv = v
+	}
+}
+
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func atoi(v string) int {
+	n := 0
+	for _, r := range strings.TrimSpace(v) {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}

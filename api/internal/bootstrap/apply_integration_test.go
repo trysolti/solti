@@ -17,7 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/api/internal/db"
+	"github.com/solti-oss/solti/internal/db"
 )
 
 // verifyHash checks a stored SHA-256 digest against a clear token.

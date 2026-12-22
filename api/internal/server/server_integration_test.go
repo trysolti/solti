@@ -18,7 +18,7 @@ import (
 
 	"github.com/solti-oss/solti/api/internal/auth"
 	"github.com/solti-oss/solti/api/internal/bootstrap"
-	"github.com/solti-oss/solti/api/internal/db"
+	"github.com/solti-oss/solti/internal/db"
 )
 
 func newTestServer(t *testing.T) (*httptest.Server, *auth.TokenIssuer) {
