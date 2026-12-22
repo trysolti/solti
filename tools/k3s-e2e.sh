@@ -427,12 +427,20 @@ vol_count=$(kubectl -n "$NS" exec "$RELEASE-postgres-0" -- psql -U solti -d solt
 log "PASS: ephemeral workspace_volumes row deleted"
 
 log "verifying the §9.1 completion webhook (captured by the sink)"
+# Pod IPs are not routable from the harness host — read the sink
+# captures through a port-forward.
+kubectl -n "$NS" port-forward pod/webhooksink 18092:8092 >/dev/null 2>&1 &
+SINK_PF_PID=$!
+SINK_PF_KILL() { kill "$SINK_PF_PID" 2>/dev/null || true; }
+for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:18092/healthz 2>/dev/null && break; sleep 1; done
+captured=""
 deadline=$((SECONDS + 60))
 while [ $SECONDS -lt $deadline ]; do
-  captured=$(curl -fsS "http://$SINK_IP:8092/_requests" 2>/dev/null | head -c 20000)
+  captured=$(curl -fsS "http://127.0.0.1:18092/_requests" 2>/dev/null | head -c 20000 || true)
   printf '%s' "$captured" | grep -q "cronSessionId" && break
   sleep 3
 done
+SINK_PF_KILL
 printf '%s' "$captured" | grep -q "cronSessionId" || fail "webhook never captured (last: $captured)"
 HOOK_JSON=$(printf '%s' "$captured" | python3 -c '
 import json,sys

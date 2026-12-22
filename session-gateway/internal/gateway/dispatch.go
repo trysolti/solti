@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	coreauth "github.com/solti-oss/solti/internal/auth"
@@ -77,6 +78,9 @@ func (d *APIDispatcher) Dispatch(ctx context.Context, sessionID string) (string,
 		return "", "", false, fmt.Errorf("gateway: dispatch response: %w", err)
 	}
 	if !out.Dispatched {
+		if transientDispatchReason(out.Reason) {
+			return "", "", false, &transientDispatchError{reason: out.Reason}
+		}
 		return "", "", false, nil
 	}
 	return out.Prompt, out.RunID, true, nil
@@ -97,19 +101,52 @@ func dispatchControlFrame(prompt, runID string) []byte {
 // queues the control frame (best-effort: the worker may already be
 // gone — deliver reports false and the frame is dropped; the API stays
 // idempotent so a reconnect re-attempts).
+//
+// A worker can legitimately attach while the spawn transaction is
+// still committing (or during an API hiccup): TRANSIENT lookup
+// outcomes (unknown session, session not live) surface as a
+// transientDispatchError and are retried within a short bounded window
+// before giving up — a real VM agent also boots faster than a slow
+// scheduler commit. Permanent outcomes (not cron-linked, already
+// dispatched, empty prompt) return ok=false with a nil error and are
+// never retried.
 func (r *room) deliverCronDispatch(worker *conn) {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultDispatchTimeout+2*time.Second)
-	defer cancel()
-	prompt, runID, ok, err := r.gw.cfg.Dispatcher.Dispatch(ctx, r.id)
-	if err != nil {
-		r.gw.log.Warn("cron dispatch lookup failed", "session", r.id, "err", err)
-		return
+	for attempt := 0; attempt < dispatchAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), DefaultDispatchTimeout)
+		prompt, runID, ok, err := r.gw.cfg.Dispatcher.Dispatch(ctx, r.id)
+		cancel()
+		if ok {
+			if worker.deliver(outbound{payload: dispatchControlFrame(prompt, runID)}) {
+				r.gw.met.GatewayDispatches.Inc()
+				r.gw.log.Info("cron prompt dispatched", "session", r.id, "run", runID)
+			}
+			return
+		}
+		if err == nil {
+			return // permanent: nothing to dispatch, never retry
+		}
+		r.gw.log.Warn("cron dispatch lookup not final; retrying",
+			"session", r.id, "attempt", attempt+1, "of", dispatchAttempts, "err", err)
+		time.Sleep(dispatchRetryBackoff)
 	}
-	if !ok {
-		return // not cron-linked / already dispatched / not live
-	}
-	if worker.deliver(outbound{payload: dispatchControlFrame(prompt, runID)}) {
-		r.gw.met.GatewayDispatches.Inc()
-		r.gw.log.Info("cron prompt dispatched", "session", r.id, "run", runID)
-	}
+}
+
+// dispatchAttempts bounds the transient-retry window at join time.
+const dispatchAttempts = 4
+
+// dispatchRetryBackoff spaces the transient retries.
+const dispatchRetryBackoff = time.Second
+
+// transientDispatchError marks a lookup outcome that may still be
+// settling (spawn commit / boot transition) and is worth retrying.
+type transientDispatchError struct{ reason string }
+
+func (e *transientDispatchError) Error() string {
+	return "gateway: dispatch outcome pending: " + e.reason
+}
+
+// transientDispatchReason reports whether the api's "dispatched:false"
+// reason means the state may still be settling.
+func transientDispatchReason(reason string) bool {
+	return reason == "unknown session" || strings.HasPrefix(reason, "session not live")
 }

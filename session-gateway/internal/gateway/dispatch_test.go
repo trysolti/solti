@@ -182,3 +182,72 @@ func TestAPIDispatcherSignsAndParses(t *testing.T) {
 		t.Fatal("500 swallowed")
 	}
 }
+
+func TestCronDispatchRetriesTransientOutcomes(t *testing.T) {
+	// Transient outcomes (spawn commit / boot settling) retry within the
+	// bounded window; a later attempt dispatches.
+	mu := sync.Mutex{}
+	attempts := 0
+	disp := stubFunc(func(sessionID string) (string, string, bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		if attempts < 3 {
+			return "", "", false, &transientDispatchError{reason: "session not live (scheduled)"}
+		}
+		return "late prompt", "run-late", true, nil
+	})
+	_, srv, ti := newDispatchTestGateway(t, disp)
+	worker := dial(t, wsURL(srv, "/tunnel", ""), joinToken(t, ti, "sess-race"))
+	var frame struct {
+		Solti  string `json:"solti"`
+		Prompt string `json:"prompt"`
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatal("no dispatch frame after transient retries")
+		}
+		payload, _ := readFrame(t, worker, remaining)
+		if err := json.Unmarshal(payload, &frame); err != nil || frame.Solti != "dispatch" {
+			continue // viewer-count controls
+		}
+		break
+	}
+	if frame.Prompt != "late prompt" {
+		t.Fatalf("frame = %+v", frame)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 3 {
+		t.Fatalf("attempts = %d, want 3 (two transient + one success)", attempts)
+	}
+}
+
+func TestCronDispatchNeverRetriesPermanentOutcomes(t *testing.T) {
+	attempts := 0
+	var mu sync.Mutex
+	disp := stubFunc(func(sessionID string) (string, string, bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		attempts++
+		return "", "", false, nil // permanent: not cron / already dispatched
+	})
+	_, srv, ti := newDispatchTestGateway(t, disp)
+	dial(t, wsURL(srv, "/tunnel", ""), joinToken(t, ti, "sess-perm"))
+	// The join-time goroutine resolves once; the permanent outcome must
+	// never be re-probed (well past dispatchAttempts × backoff).
+	time.Sleep(1500 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want exactly 1 (permanent outcomes never retry)", attempts)
+	}
+}
+
+type stubFunc func(sessionID string) (prompt, runID string, ok bool, err error)
+
+func (f stubFunc) Dispatch(_ context.Context, sessionID string) (string, string, bool, error) {
+	return f(sessionID)
+}

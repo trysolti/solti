@@ -279,6 +279,12 @@ func (l *Loop) syncWorkspace(ctx context.Context, sess SessionRow) error {
 // retry backoff, best-effort (at-most-once after a crash; the spec
 // prescribes "3 retries, then abandoned").
 func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState string) {
+	// Mirror FIRST (§9.2) so the webhook reads the final run row
+	// (started/finished_at set) — the §9.1 payload carries the true
+	// duration.
+	if err := l.Store.MirrorCronRun(ctx, sess.ID, terminalState, true); err != nil {
+		l.Log.Warn("cron run mirror", "session", sess.ID, "err", err)
+	}
 	cc, found, err := l.Store.CronRunBySession(ctx, sess.ID)
 	if err != nil {
 		l.Log.Warn("cron run lookup", "session", sess.ID, "err", err)
@@ -286,9 +292,6 @@ func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState
 	}
 	if !found {
 		return
-	}
-	if err := l.Store.MirrorCronRun(ctx, sess.ID, terminalState, true); err != nil {
-		l.Log.Warn("cron run mirror", "session", sess.ID, "err", err)
 	}
 	if !cc.WebhookConfigured || cc.WebhookURL == "" {
 		return
