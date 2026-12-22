@@ -61,3 +61,116 @@ export async function meSummary(): Promise<Summary> {
 	}
 	return (await res.json()) as Summary;
 }
+
+// --- Cron agent sessions (§9.3) ---
+
+export interface CronSession {
+	id: string;
+	project_id: string;
+	name: string;
+	schedule_cron: string;
+	schedule_tz: string;
+	concurrency_policy: string;
+	workspace_mode: string;
+	webhook_url?: string;
+	enabled: boolean;
+	next_run_at: string;
+	last_run_at?: string;
+	skipped_count: number;
+	created_at: string;
+}
+
+export interface CronRun {
+	id: string;
+	cron_session_id: string;
+	agent_session_id?: string;
+	trigger: string;
+	state: string;
+	agent_session_state?: string;
+	started_at?: string;
+	finished_at?: string;
+	created_at: string;
+}
+
+function authHeaders(): HeadersInit {
+	const token = accessToken();
+	return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function apiCall<T>(path: string, init?: RequestInit): Promise<T> {
+	const res = await fetch(path, {
+		...init,
+		headers: { ...authHeaders(), ...(init?.headers ?? {}) },
+	});
+	if (!res.ok) {
+		let detail = "";
+		try {
+			const body = (await res.json()) as { error?: string };
+			detail = body.error ?? "";
+		} catch {
+			// non-JSON error body
+		}
+		throw new Error(`${init?.method ?? "GET"} ${path} failed (${res.status})${detail ? `: ${detail}` : ""}`);
+	}
+	if (res.status === 204) return undefined as T;
+	return (await res.json()) as T;
+}
+
+export function listCronSessions(orgId: string, projectId: string): Promise<CronSession[]> {
+	return apiCall<CronSession[]>(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions`);
+}
+
+export function listCronRuns(orgId: string, projectId: string, cronId: string): Promise<CronRun[]> {
+	return apiCall<CronRun[]>(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}/runs`);
+}
+
+export function createCronSession(
+	orgId: string,
+	projectId: string,
+	body: {
+		name: string;
+		schedule_cron: string;
+		schedule_tz?: string;
+		template: { prompt: string; image?: string; env?: Record<string, string>; timeout_seconds?: number };
+		concurrency_policy?: string;
+		workspace_mode?: string;
+		webhook_url?: string;
+	},
+): Promise<CronSession & { webhook_secret?: string }> {
+	return apiCall(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function patchCronSession(
+	orgId: string,
+	projectId: string,
+	cronId: string,
+	body: { enabled?: boolean },
+): Promise<CronSession> {
+	return apiCall(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}`, {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+export function deleteCronSession(orgId: string, projectId: string, cronId: string): Promise<void> {
+	return apiCall<void>(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}`, {
+		method: "DELETE",
+	});
+}
+
+export function triggerCronSession(orgId: string, projectId: string, cronId: string): Promise<CronRun> {
+	return apiCall<CronRun>(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}/trigger`, {
+		method: "POST",
+	});
+}
+
+// Transcript URL for a run (the API 302s to a presigned GET; the
+// browser follows it — download in a new tab).
+export function cronRunTranscriptUrl(orgId: string, projectId: string, cronId: string, runId: string): string {
+	return `/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}/runs/${runId}/transcript`;
+}

@@ -9,6 +9,7 @@ import { SummaryRoute } from "./SummaryRoute";
 import { LoginPage } from "./pages/LoginPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { OrgsPage } from "./pages/OrgsPage";
+import { CronPage } from "./CronPage";
 
 function HomeShell() {
 	return (
@@ -61,10 +62,14 @@ export function App() {
 					)
 				}
 			/>
-			{/* Deep link target — never auto-redirected (§5.3). */}
+			{/* Deep link targets — never auto-redirected (§5.3). */}
 			<Route
 				path="/org/:orgId/project/:projectId"
 				element={loggedIn ? <ProjectPage /> : <Navigate to="/login" replace />}
+			/>
+			<Route
+				path="/org/:orgId/project/:projectId/crons"
+				element={loggedIn ? <CronPage /> : <Navigate to="/login" replace />}
 			/>
 			<Route path="*" element={<Navigate to="/" replace />} />
 		</Routes>

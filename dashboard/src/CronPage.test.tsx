@@ -1,0 +1,199 @@
+// CronPage component tests (the §9 dashboard views): definitions list
+// with actions, runs section, transcript link, and the create form —
+// against a mocked fetch implementing the §9.3 REST shapes.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { CronPage } from "./CronPage";
+import type { CronRun, CronSession } from "./api";
+
+beforeEach(() => {
+	// Each test re-seeds the token: afterEach clears the localStorage.
+	localStorage.setItem("solti.access_token", "test-token");
+});
+
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+	localStorage.clear();
+});
+
+const session: CronSession = {
+	id: "cron-1",
+	project_id: "proj-1",
+	name: "nightly",
+	schedule_cron: "0 2 * * *",
+	schedule_tz: "UTC",
+	concurrency_policy: "forbid",
+	workspace_mode: "ephemeral",
+	enabled: true,
+	next_run_at: "2026-12-23T02:00:00Z",
+	skipped_count: 2,
+	created_at: "2026-12-22T00:00:00Z",
+};
+
+const run: CronRun = {
+	id: "run-1",
+	cron_session_id: "cron-1",
+	agent_session_id: "sess-1",
+	trigger: "scheduled",
+	state: "completed",
+	agent_session_state: "completed",
+	started_at: "2026-12-22T02:00:00Z",
+	finished_at: "2026-12-22T02:01:30Z",
+	created_at: "2026-12-22T02:00:00Z",
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), { status });
+}
+
+function renderCronPage() {
+	return render(
+		<MemoryRouter initialEntries={["/org/org-1/project/proj-1/crons"]}>
+			<Routes>
+				<Route path="/org/:orgId/project/:projectId/crons" element={<CronPage />} />
+			</Routes>
+		</MemoryRouter>,
+	);
+}
+
+describe("CronPage", () => {
+	it("renders definitions with schedule, enabled flag and next run", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+				return Promise.resolve(jsonResponse([session]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText("nightly")).toBeTruthy());
+		expect(screen.getByText("0 2 * * *")).toBeTruthy();
+		expect(screen.getAllByText("yes").length).toBeGreaterThan(0);
+	});
+
+	it("loads runs of the selected definition with a transcript link", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions/cron-1/runs")) {
+				const headers = new Headers(init?.headers);
+				expect(headers.get("Authorization")).toBe("Bearer test-token");
+				return Promise.resolve(jsonResponse([run]));
+			}
+			if (url.includes("/cron-agent-sessions")) {
+				return Promise.resolve(jsonResponse([session]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText("nightly")).toBeTruthy());
+		fireEvent.click(screen.getByText("nightly"));
+		await waitFor(() => expect(screen.getByText("run-1")).toBeTruthy());
+		// "completed" appears twice (run state + live session state) —
+		// assert on the plural count.
+		expect(screen.getAllByText("completed").length).toBe(2);
+		const link = screen.getByText("chat.jsonl") as HTMLAnchorElement;
+		expect(link.getAttribute("href")).toBe(
+			"/v1/orgs/org-1/projects/proj-1/cron-agent-sessions/cron-1/runs/run-1/transcript",
+		);
+		expect(link.getAttribute("target")).toBe("_blank");
+	});
+
+	it("pause PATCHes enabled=false", async () => {
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions/cron-1") && init?.method === "PATCH") {
+				return Promise.resolve(jsonResponse({ ...session, enabled: false }));
+			}
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+				return Promise.resolve(jsonResponse([session]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText("Pause")).toBeTruthy());
+		fireEvent.click(screen.getByText("Pause"));
+		await waitFor(() => {
+			const patch = fetchMock.mock.calls.find(
+				([url, init]) => String(url).includes("/cron-agent-sessions/cron-1") && init?.method === "PATCH",
+			);
+			expect(patch).toBeTruthy();
+		});
+		const req = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")![1] as RequestInit;
+		expect(req).toBeTruthy();
+		expect(JSON.parse(String(req.body))).toEqual({ enabled: false });
+	});
+
+	it("trigger POSTs to the trigger endpoint", async () => {
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const url = String(input);
+			if (url.includes("/trigger") && init?.method === "POST") {
+				return Promise.resolve(jsonResponse(run));
+			}
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+				return Promise.resolve(jsonResponse([session]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText("Trigger")).toBeTruthy());
+		fireEvent.click(screen.getByText("Trigger"));
+		await waitFor(() => {
+			expect(
+				fetchMock.mock.calls.some(
+					([i, init]) =>
+						String(i).endsWith("/cron-agent-sessions/cron-1/trigger") && init?.method === "POST",
+				),
+			).toBe(true);
+		});
+	});
+
+	it("create form POSTs the §9.3 body and surfaces the one-time webhook secret", async () => {
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions") && init?.method === "POST") {
+				return Promise.resolve(jsonResponse({ ...session, webhook_secret: "whsec-abc" }));
+			}
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+				return Promise.resolve(jsonResponse([]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		fireEvent.click(screen.getByText("New cron session"));
+		fireEvent.change(screen.getByPlaceholderText("nightly-cleanup"), { target: { value: "nightly" } });
+		fireEvent.change(screen.getByPlaceholderText("*/5 * * * *"), { target: { value: "0 2 * * *" } });
+		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "do the thing" } });
+		fireEvent.click(screen.getByText("Create"));
+		await waitFor(() => {
+			expect(screen.getByText(/webhook secret \(shown once\)/)).toBeTruthy();
+		});
+		const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")![1] as RequestInit;
+		const body = JSON.parse(String(post.body));
+		expect(body.name).toBe("nightly");
+		expect(body.schedule_cron).toBe("0 2 * * *");
+		expect(body.template.prompt).toBe("do the thing");
+	});
+
+	it("shows API errors in the error pane", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ error: "authentication required" }), { status: 401 }),
+		);
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText(/failed \(401\)/)).toBeTruthy());
+	});
+
+	it("empty project shows the empty state", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+				return Promise.resolve(jsonResponse([]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText(/No cron sessions yet/)).toBeTruthy());
+	});
+});

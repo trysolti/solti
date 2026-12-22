@@ -50,3 +50,62 @@ button:disabled {
 	padding: 2rem;
 	color: #6b7280;
 }
+
+/* --- Cron agent sessions (§9) --- */
+.cron-page {
+	margin: 0 auto;
+	max-width: 1080px;
+	padding: 24px;
+}
+
+.cron-table,
+.run-table {
+	border-collapse: collapse;
+	margin: 16px 0;
+	width: 100%;
+}
+
+.cron-table th,
+.cron-table td,
+.run-table th,
+.run-table td {
+	border: 1px solid #d8dee9;
+	padding: 8px 10px;
+	text-align: left;
+}
+
+.cron-table tr.selected {
+	background: #f0f4ff;
+}
+
+.cron-create {
+	display: grid;
+	gap: 8px;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	margin: 16px 0;
+	max-width: 640px;
+}
+
+.cron-create label {
+	display: flex;
+	flex-direction: column;
+	font-size: 13px;
+	gap: 4px;
+}
+
+.notice {
+	background: #eef7ee;
+	border: 1px solid #bfe3bf;
+	margin: 8px 0;
+	padding: 8px 12px;
+	word-break: break-all;
+}
+
+button.link {
+	background: none;
+	border: none;
+	color: #1d4ed8;
+	cursor: pointer;
+	padding: 0;
+	text-decoration: underline;
+}
