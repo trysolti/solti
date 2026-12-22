@@ -1,10 +1,10 @@
 // solti-scheduler — session dispatch, cron agent session ticks,
 // idle-kill, teardown (solti-oss spec §2, §8, §9). W3 implements the
 // agent-session tick loop (§8: provision / supervise / idle-kill /
-// orphan reaper) against the single-cloud provider layer (§3.2–3.5).
-// Cron dispatch (§9) and the Redis lock/cooldown layer land with the W4
-// packaging pass; replication semantics are single-replica for now (see
-// scheduler/loop package comment).
+// orphan reaper) against the single-cloud provider layer (§3.2–3.5);
+// W4 adds the Redis coordination layer (§8 locks/cooldowns via
+// SOLTI_REDIS_ADDR) for multi-replica safety. Cron dispatch (§9) lands
+// with its own pass (see scheduler/loop package comment).
 package main
 
 import (
@@ -23,6 +23,7 @@ import (
 	"github.com/solti-oss/solti/internal/db"
 	"github.com/solti-oss/solti/internal/metrics"
 	"github.com/solti-oss/solti/internal/provider"
+	"github.com/solti-oss/solti/internal/redisx"
 	"github.com/solti-oss/solti/internal/vmtoken"
 	"github.com/solti-oss/solti/scheduler/loop"
 )
@@ -81,6 +82,13 @@ func run(cfg *config.Config, tick time.Duration, logger *slog.Logger) error {
 	}
 
 	metricsSet := metrics.New()
+	// §8: the Redis coordination layer (locks + cooldowns). Empty addr
+	// = disabled (single-replica in-process behavior).
+	rdb, err := redisx.New(cfg.Redis.Addr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdb.Close() }()
 	l := &loop.Loop{
 		Store:       loop.NewPGStore(pool),
 		Compute:     prov,
@@ -90,6 +98,7 @@ func run(cfg *config.Config, tick time.Duration, logger *slog.Logger) error {
 		Cost:        cost.NewEstimator(cfg.Cost.PriceTable),
 		Metrics:     metricsSet,
 		Log:         logger,
+		Coord:       rdb.Coordination(logger),
 		Cloud:       cfg.Deployment.Cloud,
 		Region:      cfg.Deployment.Region,
 		ProjectID:   cfg.Deployment.ProjectID,

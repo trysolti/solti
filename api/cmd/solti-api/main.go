@@ -20,6 +20,7 @@ import (
 	"github.com/solti-oss/solti/internal/db"
 	"github.com/solti-oss/solti/internal/metrics"
 	"github.com/solti-oss/solti/internal/provider"
+	"github.com/solti-oss/solti/internal/redisx"
 	"github.com/solti-oss/solti/internal/secretsbox"
 )
 
@@ -107,15 +108,29 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 	// §12: Prometheus instrumentation shared by the whole surface.
 	metricsSet := metrics.New()
 
+	// §4/§8/§10.2: the Redis coordination layer (login token bucket;
+	// pub/sub bridge consumers connect their own client). Empty addr =
+	// disabled (in-process fixed-window throttle stays).
+	rdb, err := redisx.New(cfg.Redis.Addr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rdb.Close() }()
+
 	// server.New installs the default login throttle (fixed window,
-	// 10 failures/min; Redis token bucket lands in W4).
-	handler := server.New(pool, tokens, auth.NewMemoryCLIAuthStore(),
+	// 10 failures/min); the Redis token bucket replaces it when Redis
+	// is configured (§4).
+	opts := []server.Option{
 		server.WithSealer(sealer),
 		server.WithStorage(storageProv),
 		server.WithRegistry(registryProv),
 		server.WithGatewayWSURL(cfg.Gateway.PublicWSURL),
 		server.WithMetrics(metricsSet),
-	)
+	}
+	if rdb.Enabled() {
+		opts = append(opts, server.WithLoginThrottle(server.NewRedisThrottle(rdb, 10, time.Minute)))
+	}
+	handler := server.New(pool, tokens, auth.NewMemoryCLIAuthStore(), opts...)
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,

@@ -36,6 +36,12 @@ type Config struct {
 	// bootstrap bundle (§7.2). Empty = bundle carries the join token
 	// only.
 	Gateway GatewayConfig `yaml:"gateway"`
+	// Redis is additive beyond §3.1 (the spec's config schema has no
+	// redis block): the coordination endpoint shared by api/scheduler/
+	// gateway (§4 login throttle, §8 locks/cooldowns, §10.2 pub/sub
+	// bridging). Empty = disabled (in-process fallbacks; single-node
+	// deployments without Redis keep working).
+	Redis RedisConfig `yaml:"redis"`
 	// Security carries the env NAME of the AES-256-GCM key used to
 	// seal session env values at rest (§12 names SOLTI_SECRETS_KEY).
 	Security SecurityConfig `yaml:"security"`
@@ -129,6 +135,11 @@ type TelemetryConfig struct {
 // GatewayConfig is additive (see Config.Gateway).
 type GatewayConfig struct {
 	PublicWSURL string `yaml:"public_ws_url"` // e.g. wss://gw.example.com/tunnel
+}
+
+// RedisConfig is additive (see Config.Redis).
+type RedisConfig struct {
+	Addr string `yaml:"addr"` // redis://host:6379 or host:port
 }
 
 // SecurityConfig names the env var holding the session-secrets key (§12).
@@ -406,6 +417,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("SOLTI_GATEWAY_PUBLIC_WS_URL"); v != "" {
 		c.Gateway.PublicWSURL = v
+	}
+	if v := os.Getenv("SOLTI_REDIS_ADDR"); v != "" {
+		c.Redis.Addr = v
 	}
 	if v := os.Getenv("SOLTI_SECURITY_SECRETS_KEY_ENV"); v != "" {
 		c.Security.SecretsKeyEnv = v

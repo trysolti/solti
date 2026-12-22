@@ -62,6 +62,19 @@ func (m *memStore) ClaimScheduled(ctx context.Context, limit int) ([]SessionRow,
 	return out, nil
 }
 
+func (m *memStore) ReleaseClaim(_ context.Context, id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok || s.State != StateProvisioning || len(s.VM) > 0 {
+		return false, nil
+	}
+	s.State = StateScheduled
+	s.DispatchedAt = nil
+	m.sessions[id] = s
+	return true, nil
+}
+
 func (m *memStore) ByState(_ context.Context, states []string, limit int) ([]SessionRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -65,6 +65,11 @@ func WithGatewayWSURL(u string) Option { return func(sv *Server) { sv.GatewayWSU
 // WithMetrics injects the metric set (shared with main).
 func WithMetrics(m *metrics.Set) Option { return func(sv *Server) { sv.Metrics = m } }
 
+// WithLoginThrottle overrides the §4 login limiter (the default is the
+// in-process fixed window; main installs the Redis token bucket when
+// SOLTI_REDIS_ADDR is configured).
+func WithLoginThrottle(t LoginThrottle) Option { return func(sv *Server) { sv.LoginThrottle = t } }
+
 // New builds the HTTP server with the default login throttle (§4:
 // rate-limited; the in-process fixed window is the W2 default until the
 // Redis token bucket lands in W4) and the DB-backed VM token store (§7.2).

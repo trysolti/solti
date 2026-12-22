@@ -13,6 +13,7 @@ import (
 	"github.com/solti-oss/solti/internal/provider/compute"
 	"github.com/solti-oss/solti/internal/provider/router"
 	"github.com/solti-oss/solti/internal/provider/userdata"
+	"github.com/solti-oss/solti/internal/redisx"
 	"github.com/solti-oss/solti/internal/vmtoken"
 )
 
@@ -32,6 +33,18 @@ const (
 	// carries no vm hint (documented interpretation: §6.2's template
 	// shape has no mandatory size field).
 	DefaultVMFamily = "e2-small"
+
+	// ProvisionLockTTL bounds the §8 provision lock (`lock:provision:{id}`);
+	// a crashed replica's lease expires and the supervise path recovers.
+	ProvisionLockTTL = ProvisionTimeout + time.Minute
+	// TeardownLockTTL bounds the §8 teardown lock (`lock:teardown:{id}`).
+	TeardownLockTTL = 5 * time.Minute
+	// ProvisionCooldown is the §8 per-session cooldown after a provision
+	// attempt (prevents provision/teardown thrash on the same session).
+	ProvisionCooldown = time.Minute
+	// SizeCooldown is the §8 per-VM-size cooldown (prevents a burst of
+	// same-size provisions from thrashing the provider).
+	SizeCooldown = 10 * time.Second
 )
 
 // Loop drives the §8 tick loop for a single cloud.
@@ -44,6 +57,14 @@ type Loop struct {
 	Cost    costEstimator
 	Metrics *metrics.Set
 	Log     *slog.Logger
+	// Coord is the optional §8 Redis coordination layer (locks +
+	// cooldowns; nil = single-replica in-process behavior).
+	Coord *redisx.Coordination
+
+	// Cooldown knobs (tests may shorten); zero values fall back to the
+	// §8 defaults.
+	ProvisionCooldown time.Duration
+	SizeCooldown      time.Duration
 
 	// Cloud/region/disk/image come from the §3.1 deployment config.
 	Cloud       string
@@ -105,9 +126,9 @@ func (l *Loop) runPass(ctx context.Context, name string, body func(context.Conte
 }
 
 // ProvisionPass claims scheduled sessions and provisions their VMs
-// (§8): router decision → vm token mint → user-data payload →
-// ComputeProvider.Provision. Redis provision locks/cooldowns are W4
-// (package comment).
+// (§8): per-session/per-size cooldowns + the provision lock guard the
+// non-idempotent kickoff (Coord nil = straight through); router
+// decision → vm token mint → user-data payload → ComputeProvider.Provision.
 func (l *Loop) ProvisionPass(ctx context.Context, limit int) {
 	l.runPass(ctx, "provision", func(ctx context.Context) {
 		claimed, err := l.Store.ClaimScheduled(ctx, limit)
@@ -116,9 +137,48 @@ func (l *Loop) ProvisionPass(ctx context.Context, limit int) {
 			return
 		}
 		for _, sess := range claimed {
+			if !l.provisionCooldownOK(ctx, sess) {
+				// §8 anti-thrash: give the session back to the queue;
+				// another tick (or replica) picks it up when cool.
+				if _, err := l.Store.ReleaseClaim(ctx, sess.ID); err != nil {
+					l.Log.Warn("cooldown release failed", "session", sess.ID, "err", err)
+				}
+				continue
+			}
+			release, ok := l.Coord.Acquire(ctx, "provision/"+sess.ID, ProvisionLockTTL)
+			if !ok {
+				// Another replica is provisioning this session.
+				if _, err := l.Store.ReleaseClaim(ctx, sess.ID); err != nil {
+					l.Log.Warn("lock release failed", "session", sess.ID, "err", err)
+				}
+				continue
+			}
 			l.provisionSession(ctx, sess)
+			release()
 		}
 	})
+}
+
+// provisionCooldownOK arms the §8 cooldowns: per session, then per
+// (VM size, region). false → on cooldown → release the claim.
+func (l *Loop) provisionCooldownOK(ctx context.Context, sess SessionRow) bool {
+	provCD := l.ProvisionCooldown
+	if provCD <= 0 {
+		provCD = ProvisionCooldown
+	}
+	if !l.Coord.Cooldown(ctx, "provision/"+sess.ID, provCD) {
+		return false
+	}
+	sizeCD := l.SizeCooldown
+	if sizeCD <= 0 {
+		sizeCD = SizeCooldown
+	}
+	size := sessionSize(sess)
+	region := l.Region
+	if region == "" {
+		region = "default"
+	}
+	return l.Coord.Cooldown(ctx, fmt.Sprintf("provision/size/%s@%s", size.Family, region), sizeCD)
 }
 
 func (l *Loop) provisionSession(ctx context.Context, sess SessionRow) {
@@ -363,9 +423,16 @@ func (l *Loop) ReapPass(ctx context.Context) {
 }
 
 // completeTeardown tears the VM down (idempotent) and lands the session
-// in the terminal state (§7.1). Workspace/chat.jsonl sync happens with
-// the storage wiring (W4 packaging) — tracked in the repo README.
+// in the terminal state (§7.1). The §8 teardown lock serializes the
+// teardown across replicas (CAS state guard remains the correctness
+// authority). Workspace/chat.jsonl sync happens with the storage wiring
+// (W4 packaging) — tracked in the repo README.
 func (l *Loop) completeTeardown(ctx context.Context, sess SessionRow, terminalState string) {
+	release, ok := l.Coord.Acquire(ctx, "teardown/"+sess.ID, TeardownLockTTL)
+	if !ok {
+		return // another replica is tearing this session down
+	}
+	defer release()
 	vm := parseVMRef(sess.VM)
 	if vm.ProviderID != "" {
 		ref := compute.VMRef{Provider: compute.ProviderName(vm.Provider), ProviderID: vm.ProviderID, Zone: vm.Zone, Region: vm.Region}

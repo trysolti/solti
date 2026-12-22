@@ -2,12 +2,15 @@
 // §8): provision / supervise / teardown passes over agent_sessions,
 // the 15-minute no-viewer idle kill, and the hourly orphan reaper.
 //
-// Replication semantics: THIS pass runs single-replica by design (W3
-// brief); the §8 multi-replica story — Postgres FOR UPDATE SKIP LOCKED
-// queue views, Redis distributed locks (SET NX PX) and provision/
-// teardown cooldowns — lands with the W4 Helm packaging. The claim query
-// below still uses FOR UPDATE SKIP LOCKED so the transition is safe to
-// make; the Redis lock layer is the remaining piece.
+// Replication semantics: session claiming is atomic (Postgres
+// FOR UPDATE SKIP LOCKED, §8) and the optional Redis coordination
+// layer (see internal/redisx.Coordination — locks `SET NX PX` +
+// cooldowns `SET EX`) guards the non-idempotent transitions
+// (provisioning kickoff, teardown) and prevents provision thrash per
+// session and per VM size. Without Redis the loop behaves
+// single-replica; with Redis, multiple scheduler replicas are safe —
+// the DB CAS transitions remain the correctness authority and Redis
+// failures degrade to fail-open.
 package loop
 
 import (
@@ -72,6 +75,11 @@ type Store interface {
 	// ClaimScheduled atomically moves up to limit scheduled sessions to
 	// provisioning and returns them (SKIP LOCKED, §8).
 	ClaimScheduled(ctx context.Context, limit int) ([]SessionRow, error)
+	// ReleaseClaim returns a claimed-but-not-provisioned session (state
+	// provisioning, no vm record) to the scheduled queue — used when the
+	// §8 Redis cooldown/lock layer says another tick or replica should
+	// take it. Returns false when the row moved on in the meantime.
+	ReleaseClaim(ctx context.Context, id string) (bool, error)
 	// ByState returns sessions in the given states (oldest first).
 	ByState(ctx context.Context, states []string, limit int) ([]SessionRow, error)
 	// Get loads one session.
@@ -99,8 +107,7 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 
 // ClaimScheduled implements Store. Single statement: SELECT … FOR UPDATE
 // SKIP LOCKED inside UPDATE … RETURNING keeps concurrent schedulers from
-// double-claiming (full multi-replica guard rails land in W4, see the
-// package comment).
+// double-claiming.
 func (s *PGStore) ClaimScheduled(ctx context.Context, limit int) ([]SessionRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		UPDATE agent_sessions
@@ -121,6 +128,21 @@ func (s *PGStore) ClaimScheduled(ctx context.Context, limit int) ([]SessionRow, 
 	}
 	defer rows.Close()
 	return scanRows(rows)
+}
+
+// ReleaseClaim implements Store: the claim is only reversible while the
+// session is still provisioning with no vm record (a concurrent
+// supervisor may have already failed or advanced it).
+func (s *PGStore) ReleaseClaim(ctx context.Context, id string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE agent_sessions
+		SET state = 'scheduled', dispatched_at = NULL
+		WHERE id = $1 AND state = 'provisioning' AND vm IS NULL
+	`, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // ByState implements Store.
