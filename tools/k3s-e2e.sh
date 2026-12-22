@@ -37,6 +37,7 @@ log() { printf 'k3s-e2e: %s\n' "$*"; }
 fail() { printf 'k3s-e2e: FAIL: %s\n' "$*" >&2; exit 1; }
 
 cleanup() {
+  kill ${PF_PIDS:-} 2>/dev/null || true
   rm -f "${KUBECONFIG:-/nonexistent}" 2>/dev/null || true
   if [ "$KEEP" -eq 1 ]; then
     log "--keep set: leaving cluster $CLUSTER in place (delete with: k3d cluster delete $CLUSTER)"
@@ -331,6 +332,7 @@ log "objectstore bucket=$STORE_BUCKET transcript-key=$TR_KEY"
 log "port-forwarding the objectstore; seeding the VM-side artifacts (chat.jsonl + workspace marker)"
 kubectl -n "$NS" port-forward "svc/$RELEASE-objectstore" 19000:9000 >/dev/null 2>&1 &
 PF_PID=$!
+PF_PIDS="$PF_PID"
 PF_KILL() { kill "$PF_PID" 2>/dev/null || true; }
 trap 'PF_KILL' EXIT
 for i in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:19000/health" 2>/dev/null && break; sleep 1; [ "$i" = 30 ] && fail "objectstore port-forward never came up"; done
@@ -431,6 +433,7 @@ log "verifying the §9.1 completion webhook (captured by the sink)"
 # captures through a port-forward.
 kubectl -n "$NS" port-forward pod/webhooksink 18092:8092 >/dev/null 2>&1 &
 SINK_PF_PID=$!
+PF_PIDS="$PF_PIDS $SINK_PF_PID"
 SINK_PF_KILL() { kill "$SINK_PF_PID" 2>/dev/null || true; }
 for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:18092/healthz 2>/dev/null && break; sleep 1; done
 captured=""
@@ -475,6 +478,7 @@ log "cron definition skipped_count=$skipped (forbid skips while the run was acti
 
 kubectl -n "$NS" delete pod webhooksink cronproof curl-transcript --ignore-not-found >/dev/null 2>&1 || true
 PF_KILL
+SINK_PF_KILL
 trap - EXIT
 
 log "ALL G-PACK + G-CRON PROOFS PASS"
