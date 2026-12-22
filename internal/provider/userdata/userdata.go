@@ -43,6 +43,12 @@ func Build(cloud string, p Payload) ([]byte, string, error) {
 	case "aws", "azure":
 		script := "export SOLTI_CLOUD=" + strings.ToLower(cloud) + "\n" + bootScript(p)
 		return []byte(cloudInit(script)), ShapeCloudInit, nil
+	case "fake":
+		// Fake-cloud e2e deployments (§3.1 deployment.cloud=fake): no VM
+		// ever boots this; carry the standard cloud-init shape with the
+		// regular script so the payload/shape contract stays uniform.
+		script := "export SOLTI_CLOUD=fake\n" + bootScript(p)
+		return []byte(cloudInit(script)), ShapeCloudInit, nil
 	default:
 		return nil, "", fmt.Errorf("userdata: unknown cloud %q", cloud)
 	}

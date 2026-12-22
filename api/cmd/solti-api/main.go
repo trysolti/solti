@@ -26,6 +26,10 @@ import (
 
 func main() {
 	configPath := flag.String("config", "", "path to config.yaml (env SOLTI_* overrides apply)")
+	// -bootstrap-only runs migrations + the declarative first-boot
+	// bootstrap (§5) and exits — the Helm bootstrap Job (§10.2) uses it
+	// to land 1 user/1 org/1 project BEFORE the API deploys roll out.
+	bootstrapOnly := flag.Bool("bootstrap-only", false, "apply migrations + bootstrap then exit (§10.2 bootstrap Job)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -36,13 +40,13 @@ func main() {
 		logger.Error("config load failed", "err", err)
 		os.Exit(1)
 	}
-	if err := run(cfg, logger); err != nil {
+	if err := run(cfg, *bootstrapOnly, logger); err != nil {
 		logger.Error("solti-api exited with error", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg *config.Config, logger *slog.Logger) error {
+func run(cfg *config.Config, bootstrapOnly bool, logger *slog.Logger) error {
 	ctx := context.Background()
 
 	secret, err := cfg.JWTSecret()
@@ -91,6 +95,14 @@ func run(cfg *config.Config, logger *slog.Logger) error {
 			return fmt.Errorf("bootstrap: %w", err)
 		}
 		logger.Info("bootstrap finished", "status", string(res.Status))
+	} else if bootstrapOnly {
+		logger.Info("bootstrap-only requested but no §5 declaration is configured (SOLTI_BOOTSTRAP_* envs or SOLTI_BOOTSTRAP_FILE)")
+	}
+	if bootstrapOnly {
+		// §10.2 Helm bootstrap Job: migrations + bootstrap applied, the
+		// single-run digest guard (§5.2) keeps API-pod startups no-op.
+		logger.Info("bootstrap-only run complete")
+		return nil
 	}
 
 	// External providers (§3.3/§3.4) for the §7.2 bundle. builtin = the

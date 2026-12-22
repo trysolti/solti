@@ -122,6 +122,9 @@ func ShouldRun(getenv func(string) string) bool {
 // for tests; production passes os.Getenv.
 func Load(getenv func(string) string) (*Declaration, error) {
 	decl := &Declaration{Version: Version}
+	// Inline env override (Helm values → env plumbing, §10.2); applied
+	// below over the YAML file's value when present.
+	allowReapplyEnv := getenv("SOLTI_BOOTSTRAP_ALLOW_REAPPLY") == "true"
 	path := getenv(FileEnv)
 	if path != "" {
 		body, err := os.ReadFile(path)
@@ -158,6 +161,9 @@ func Load(getenv func(string) string) (*Declaration, error) {
 	}
 
 	// Inline env overrides (any subset, §5.1).
+	if allowReapplyEnv {
+		decl.AllowReapply = true
+	}
 	if v := getenv("SOLTI_BOOTSTRAP_USER_EMAIL"); v != "" {
 		decl.UserEmail = v
 	}

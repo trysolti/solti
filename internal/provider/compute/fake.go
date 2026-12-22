@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // FakeProvider is a scriptable in-memory ComputeProvider for contract
@@ -24,14 +25,21 @@ type FakeProvider struct {
 }
 
 type fakeVM struct {
-	ref    VMRef
-	state  VMState
-	labels map[string]string
+	ref       VMRef
+	state     VMState
+	labels    map[string]string
+	createdAt time.Time
 }
 
 // NewFakeProvider builds a fake for the named cloud.
 func NewFakeProvider(name ProviderName) *FakeProvider {
 	return &FakeProvider{name: name, vms: map[string]*fakeVM{}}
+}
+
+// ListZones implements the router.ZoneLister capability for fake
+// deployments (the §3.5 shortlist; two deterministic zones).
+func (f *FakeProvider) ListZones(_ context.Context, region string) ([]string, error) {
+	return []string{region + "-a", region + "-b"}, nil
 }
 
 // Name reports the fake's cloud.
@@ -47,11 +55,15 @@ func (f *FakeProvider) Provision(_ context.Context, spec VMSpec) (VMRef, error) 
 	f.seq++
 	id := fmt.Sprintf("fake-%s-%d", f.name, f.seq)
 	ref := VMRef{Provider: f.name, ProviderID: id, Zone: spec.Zone, Region: spec.Region}
-	f.vms[id] = &fakeVM{ref: ref, state: StateProvisioning, labels: copyLabels(spec.Labels)}
+	f.vms[id] = &fakeVM{ref: ref, state: StateProvisioning, labels: copyLabels(spec.Labels), createdAt: time.Now()}
 	return ref, nil
 }
 
 // Status reports the recorded state; unknown VMs yield ErrVMNotFound.
+// Provisioning fake VMs auto-advance to RUNNING after 5 seconds —
+// real providers always converge (a provision either finishes or
+// fails), so a stuck-forever fake would misrepresent the §8 supervise
+// semantics in e2e deployments.
 func (f *FakeProvider) Status(_ context.Context, ref VMRef) (VMState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -59,8 +71,14 @@ func (f *FakeProvider) Status(_ context.Context, ref VMRef) (VMState, error) {
 	if !ok {
 		return "", ErrVMNotFound
 	}
+	if vm.state == StateProvisioning && time.Since(vm.createdAt) > fakeProvisionLag {
+		vm.state = StateRunning
+	}
 	return vm.state, nil
 }
+
+// fakeProvisionLag is how long a fresh fake VM stays in Provisioning.
+const fakeProvisionLag = 5 * time.Second
 
 // Teardown removes the VM; missing VMs succeed (idempotent, §3.2).
 func (f *FakeProvider) Teardown(_ context.Context, ref VMRef) error {
