@@ -70,13 +70,15 @@ func TestPresignSignatureVerifies(t *testing.T) {
 		t.Fatalf("query = %v", q)
 	}
 
-	// Independent signature recomputation over the canonical request.
+	// Independent signature recomputation over the canonical request
+	// (canonical headers block is \n-terminated → blank line before
+	// SignedHeaders — SigV4 spec, botocore/AWS-SDK compatible).
 	amzDate := "20261222T120000Z"
 	canonical := strings.Join([]string{
 		"GET",
 		"/solti-test/ws/p1/workspace.tgz",
 		"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20261222%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=" + amzDate + "&X-Amz-Expires=1800&X-Amz-SignedHeaders=host",
-		"host:objectstore:9000",
+		"host:objectstore:9000\n",
 		"host",
 		"UNSIGNED-PAYLOAD",
 	}, "\n")

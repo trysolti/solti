@@ -1,0 +1,228 @@
+# Single-node docker-compose stack (solti-oss spec §10.1, decision B-4).
+#
+# Everything is built from the repo Dockerfiles (multi-stage Go builds +
+# dashboard static build); repoint `image:` at ghcr.io/solti-oss/* for a
+# pull-only install. Secrets default to documented dev values via
+# `${VAR:-default}` — copy .env.example to .env to override (real
+# deployments MUST rotate every secret). Single cloud (decision B-3):
+# set SOLTI_DEPLOYMENT_CLOUD/REGION/PROJECT_ID for a real cloud; the
+# default `fake` cloud provisions nothing (packaging smoke stack, also
+# used by the k3s G-PACK harness).
+#
+# External-service switches (existingCloudServices mode): swap the
+# built-in postgres/redis/objectstore/registry services off via the
+# commented blocks in .env.example (spec §10.1).
+name: solti
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: api/Dockerfile
+    image: ghcr.io/solti-oss/solti-api:local # build wins locally
+    restart: unless-stopped
+    environment:
+      SOLTI_DATABASE_URL: postgres://solti:${POSTGRES_PASSWORD:-solti-dev-password}@postgres:5432/solti?sslmode=disable
+      SOLTI_SERVER_LISTEN: :8080
+      # The API URL reachable FROM VMs (§7.2 payload). Single node:
+      # everything is same-origin behind the dashboard nginx (published
+      # :8080), so VMs reach the API through it.
+      SOLTI_SERVER_PUBLIC_URL: ${SOLTI_SERVER_PUBLIC_URL:-http://localhost:8080}
+      SOLTI_JWT_SECRET: ${SOLTI_JWT_SECRET:-dev-jwt-secret-change-me-0123456789abcdef}
+      SOLTI_SECRETS_KEY: ${SOLTI_SECRETS_KEY:-dev-secrets-key-change-me-0123456789abcdef}
+      SOLTI_REDIS_ADDR: ${SOLTI_REDIS_ADDR:-redis://redis:6379/}
+      # §3.3 builtin storage = bundled MinIO exposed as s3compat.
+      SOLTI_STORAGE_PROVIDER: ${SOLTI_STORAGE_PROVIDER:-builtin}
+      SOLTI_STORAGE_ENDPOINT: ${SOLTI_STORAGE_ENDPOINT:-http://objectstore:9000}
+      SOLTI_STORAGE_BUCKET: ${SOLTI_STORAGE_BUCKET:-solti}
+      SOLTI_STORAGE_ACCESS_KEY: ${SOLTI_STORAGE_ACCESS_KEY:-solti-store-admin}
+      SOLTI_STORAGE_SECRET_KEY: ${SOLTI_STORAGE_SECRET_KEY:-solti-store-secret}
+      # §3.4 builtin registry = bundled registry:2 pulled through the
+      # API's own /v2/ domain.
+      SOLTI_REGISTRY_PROVIDER: ${SOLTI_REGISTRY_PROVIDER:-builtin}
+      SOLTI_REGISTRY_ENDPOINT: ${SOLTI_REGISTRY_ENDPOINT:-http://registry:5000}
+      SOLTI_REGISTRY_USERNAME: ${SOLTI_REGISTRY_USERNAME:-solti-pull}
+      SOLTI_REGISTRY_PASSWORD: ${SOLTI_REGISTRY_PASSWORD:-solti-registry-secret}
+      # §7.3: the WSS URL handed to VMs in the bootstrap bundle.
+      SOLTI_GATEWAY_PUBLIC_WS_URL: ${SOLTI_GATEWAY_PUBLIC_WS_URL:-ws://localhost:8080/tunnel}
+      # §5 declarative first-boot bootstrap (inline env form). Change the
+      # password for anything beyond a smoke stack!
+      SOLTI_BOOTSTRAP_USER_EMAIL: ${SOLTI_BOOTSTRAP_USER_EMAIL:-admin@example.com}
+      SOLTI_BOOTSTRAP_USER_PASSWORD: ${SOLTI_BOOTSTRAP_USER_PASSWORD:-solti-dev-admin-password}
+      SOLTI_BOOTSTRAP_ORG_NAME: ${SOLTI_BOOTSTRAP_ORG_NAME:-Main Org}
+      SOLTI_BOOTSTRAP_ORG_SLUG: ${SOLTI_BOOTSTRAP_ORG_SLUG:-main-org}
+      SOLTI_BOOTSTRAP_PROJECT_NAME: ${SOLTI_BOOTSTRAP_PROJECT_NAME:-default}
+      SOLTI_BOOTSTRAP_PROJECT_SLUG: ${SOLTI_BOOTSTRAP_PROJECT_SLUG:-default}
+    volumes:
+      - bootstrap-result:/data # §5.2 bootstrap-result.json (0600)
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+      registry:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  scheduler:
+    build:
+      context: ../..
+      dockerfile: scheduler/Dockerfile
+    image: ghcr.io/solti-oss/solti-scheduler:local
+    restart: unless-stopped
+    deploy:
+      replicas: 1 # §10.1 rule (multi-replica is the Helm HPA story)
+    environment:
+      SOLTI_DATABASE_URL: postgres://solti:${POSTGRES_PASSWORD:-solti-dev-password}@postgres:5432/solti?sslmode=disable
+      SOLTI_REDIS_ADDR: ${SOLTI_REDIS_ADDR:-redis://redis:6379/} # §8 locks/cooldowns
+      SOLTI_SERVER_PUBLIC_URL: ${SOLTI_SERVER_PUBLIC_URL:-http://localhost:8080}
+      # Single cloud (§3): default = no-cloud fake provider so the
+      # packaging stack boots without cloud credentials; set
+      # gcp|aws|azure + region/project_id for real provisioning.
+      SOLTI_DEPLOYMENT_CLOUD: ${SOLTI_DEPLOYMENT_CLOUD:-fake}
+      # §3.1 fail-fast: cloud set ⇒ region+project required (fake
+      # defaults keep the smoke stack booting; override for real clouds).
+      SOLTI_DEPLOYMENT_REGION: ${SOLTI_DEPLOYMENT_REGION:-local-1}
+      SOLTI_DEPLOYMENT_PROJECT_ID: ${SOLTI_DEPLOYMENT_PROJECT_ID:-local}
+      SOLTI_DEPLOYMENT_VM_IMAGE: ${SOLTI_DEPLOYMENT_VM_IMAGE:-stock}
+      SOLTI_DEPLOYMENT_VM_DISK_GB: ${SOLTI_DEPLOYMENT_VM_DISK_GB:-50}
+      SOLTI_SCHEDULER_TICK: ${SOLTI_SCHEDULER_TICK:-5s}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8091/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  session-gateway:
+    build:
+      context: ../..
+      dockerfile: session-gateway/Dockerfile
+    image: ghcr.io/solti-oss/solti-session-gateway:local
+    restart: unless-stopped
+    environment:
+      SOLTI_GATEWAY_LISTEN: :8090
+      SOLTI_JWT_SECRET: ${SOLTI_JWT_SECRET:-dev-jwt-secret-change-me-0123456789abcdef}
+      SOLTI_REDIS_ADDR: ${SOLTI_REDIS_ADDR:-redis://redis:6379/} # §10.2 bridge
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8090/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: dashboard/Dockerfile
+    image: ghcr.io/solti-oss/solti-dashboard:local
+    restart: unless-stopped
+    ports:
+      - "${SOLTI_DASHBOARD_PORT:-8080}:80" # single origin: SPA + api + ws
+    depends_on:
+      api:
+        condition: service_healthy
+      session-gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: solti
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-solti-dev-password}
+      POSTGRES_DB: solti
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U solti -d solti"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # EXTERNAL SWITCH (§10.1): point SOLTI_DATABASE_URL at your managed
+    # Postgres and remove this service + the api/scheduler depends_on.
+
+  objectstore:
+    # minio/minio per §10.1 was stripped from Docker Hub upstream (410
+    # Gone, 2025 community-strip); rustfs is the spec §3.3 drop-in and
+    # the pullable default. Point SOLTI_BUILTIN_STORE_IMAGE back at
+    # minio/minio (or a mirror) if you have it — the API speaks plain
+    # S3-compatible SigV4 to either.
+    image: ${SOLTI_BUILTIN_STORE_IMAGE:-rustfs/rustfs}
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      # RustFS accepts the MINIO_ROOT_USER/PASSWORD contract (and
+      # RUSTFS_ACCESS_KEY/RUSTFS_SECRET_KEY); MinIO uses the MINIO_* pair.
+      RUSTFS_ACCESS_KEY: ${SOLTI_STORAGE_ACCESS_KEY:-solti-store-admin}
+      RUSTFS_SECRET_KEY: ${SOLTI_STORAGE_SECRET_KEY:-solti-store-secret}
+      MINIO_ROOT_USER: ${SOLTI_STORAGE_ACCESS_KEY:-solti-store-admin}
+      MINIO_ROOT_PASSWORD: ${SOLTI_STORAGE_SECRET_KEY:-solti-store-secret}
+    volumes:
+      - storedata:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    # MinIO drop-in: SOLTI_BUILTIN_STORE_IMAGE=minio/minio (spec §10.1 default; needs a pullable source).
+    # EXTERNAL SWITCH: point SOLTI_STORAGE_ENDPOINT at GCS/s3/s3compat
+    # and remove this service.
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # §8/§10.2: locks/cooldowns/token bucket + tunnel bridge. No
+    # persistence needed (coordination data is ephemeral).
+    # EXTERNAL SWITCH: point SOLTI_REDIS_ADDR at your managed Redis.
+
+  registry:
+    image: registry:2
+    restart: unless-stopped
+    environment:
+      REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY: /var/lib/registry
+      # Pull-through cache of Docker Hub (read-only upstream; local
+      # pushes are unsupported in proxy mode — baked images need an
+      # external registry, see README).
+      REGISTRY_PROXY_REMOTEURL: ${SOLTI_REGISTRY_PROXY_REMOTEURL:-https://registry-1.docker.io}
+    volumes:
+      - registrydata:/var/lib/registry
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:5000/v2/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # :5000 stays internal by design — VMs pull through the API's /v2/
+    # proxy (§3.4). EXTERNAL SWITCH: point SOLTI_REGISTRY_ENDPOINT at
+    # your registry (provider oci) and remove this service.
+
+volumes:
+  pgdata:
+  storedata:
+  registrydata:
+  bootstrap-result:

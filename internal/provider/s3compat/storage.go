@@ -302,6 +302,10 @@ func (s *Storage) signHeader(req *http.Request, payloadHash string) {
 }
 
 // presign builds a SigV4 query-presigned URL (UNSIGNED-PAYLOAD).
+// The canonical query keeps '/' unencoded (S3 SigV4 rule); the URL
+// itself percent-encodes it — S3 re-decodes query params before
+// verifying, so the two strings differ only in %2F (strict servers
+// like RustFS reject a canonical/URL mismatch).
 func (s *Storage) presign(method, bucket, key string, ttl time.Duration) (string, error) {
 	if ttl <= 0 || ttl > 7*24*time.Hour {
 		return "", fmt.Errorf("s3compat: presign ttl out of range")
@@ -317,7 +321,7 @@ func (s *Storage) presign(method, bucket, key string, ttl time.Duration) (string
 	scope := strings.Join([]string{date, s.region, "s3", "aws4_request"}, "/")
 	credential := s.accessKey + "/" + scope
 
-	query := escapeQuery(url.Values{
+	canonicalQuery := escapeQuery(url.Values{
 		"X-Amz-Algorithm":     {algorithm},
 		"X-Amz-Credential":    {credential},
 		"X-Amz-Date":          {amzDate},
@@ -327,8 +331,8 @@ func (s *Storage) presign(method, bucket, key string, ttl time.Duration) (string
 	canonicalRequest := strings.Join([]string{
 		method,
 		path,
-		query,
-		"host:" + s.host(),
+		canonicalQuery,
+		"host:" + s.host() + "\n", // canonical headers block is \n-terminated → blank line before SignedHeaders (SigV4; matches botocore/AWS SDK byte-for-byte)
 		"host",
 		unsignedPayload,
 	}, "\n")
@@ -339,7 +343,8 @@ func (s *Storage) presign(method, bucket, key string, ttl time.Duration) (string
 		hashHex(canonicalRequest),
 	}, "\n")
 	signature := hex.EncodeToString(hmacSHA256(signingKey(s.secretKey, date, s.region, "s3"), []byte(stringToSign)))
-	return s.endpoint + path + "?" + query + "&X-Amz-Signature=" + signature, nil
+	urlQuery := strings.ReplaceAll(canonicalQuery, "/", "%2F")
+	return s.endpoint + path + "?" + urlQuery + "&X-Amz-Signature=" + signature, nil
 }
 
 func (s *Storage) host() string {
