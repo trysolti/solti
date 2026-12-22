@@ -23,6 +23,8 @@ func main() {
 	switch os.Args[1] {
 	case "login":
 		cmdLogin(os.Args[2:])
+	case "bake-image":
+		cmdBakeImage(os.Args[2:])
 	case "version":
 		fmt.Printf("solti %s\n", version)
 	case "help", "-h", "--help":
@@ -39,12 +41,39 @@ func usage() {
 
 Usage:
   solti login [--api-url URL]   Log in via browser (PKCE loopback)
+  solti bake-image              Bake the worker VM image via packer (§7.4)
+      --cloud gcp|aws|azure     Target cloud (default: deployment.cloud)
+      --region REGION           Bake region (default: deployment.region)
+      --config PATH             Path to config.yaml (SOLTI_CONFIG)
+      --family NAME             Image family (default solti-worker-1)
+      --var key=val             Extra packer var (repeatable)
+      --pin                     Record the produced image ref locally
   solti version                 Print the CLI version
   solti help                    Show this help
 
 Environment:
   SOLTI_API_URL                 Default API URL for login
+  SOLTI_CONFIG                  Default config path for bake-image
+  SOLTI_VM_TOKEN / SOLTI_API_URL
+                                soltivm-init pulls the one-time bootstrap
+                                bundle (§7.2); see: soltivm-init --help
 `)
+}
+
+func cmdBakeImage(args []string) {
+	opts, err := solticli.ParseBakeImageArgs(args)
+	if err != nil {
+		os.Exit(2)
+	}
+	ref, err := solticli.RunBakeImage(context.Background(), opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "solti bake-image: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("image baked: %s\n", ref)
+	if opts.Pin {
+		fmt.Println("image pinned (see ~/.solti/image-pin.json)")
+	}
 }
 
 func cmdLogin(args []string) {
