@@ -1,6 +1,11 @@
 // Package loop implements the solti-scheduler tick loop (solti-oss spec
 // §8): provision / supervise / teardown passes over agent_sessions,
 // the 15-minute no-viewer idle kill, and the hourly orphan reaper.
+// Cron agent sessions (§9) are a tick pass of their own: due
+// definitions are claimed with next_run_at recomputed (§9.2), the
+// concurrency policy (forbid/allow/replace) picks spawn or skip, and
+// terminal teardowns sync the workspace and fire the completion
+// webhook.
 //
 // Replication semantics: session claiming is atomic (Postgres
 // FOR UPDATE SKIP LOCKED, §8) and the optional Redis coordination
@@ -69,6 +74,71 @@ type VMRefJSON struct {
 	Decision   json.RawMessage `json:"decision,omitempty"`
 }
 
+// CronDefRow is the scheduler's projection of cron_agent_sessions (§9.2).
+type CronDefRow struct {
+	ID                string
+	ProjectID         string
+	Name              string
+	ScheduleCron      string
+	ScheduleTZ        string
+	Template          json.RawMessage
+	ConcurrencyPolicy string // forbid | allow | replace
+	WorkspaceMode     string // persistent | ephemeral
+	WebhookURL        string // empty = no completion webhook
+	// WebhookSecret is the SEALED per-definition secret (§12 sealing;
+	// unsealed only at fire time). Empty = no webhook configured.
+	WebhookSecret []byte
+	Enabled       bool
+	NextRunAt     time.Time
+	LastRunAt     *time.Time
+	SkippedCount  int
+}
+
+// CronRunRow is the projection of cron_agent_session_runs.
+type CronRunRow struct {
+	ID             string
+	CronSessionID  string
+	AgentSessionID string // set once spawned
+	Trigger        string // scheduled | manual
+	State          string // mirrors agent_sessions.state
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+}
+
+// CronRunContext is a run row joined with the fields its lifecycle
+// (mirror + webhook) needs from the definition.
+type CronRunContext struct {
+	CronRunRow
+	WebhookConfigured bool
+	WebhookURL        string
+	WebhookSecret     []byte // sealed form, §12
+}
+
+// VolumeRow is the projection of workspace_volumes bound to a session.
+type VolumeRow struct {
+	ID       string
+	Mode     string // persistent | ephemeral
+	Location json.RawMessage
+}
+
+// CronSpawn carries one §9.1 spawn: the run row, the linked session
+// and (ephemeral mode) a fresh workspace_volumes row are created in one
+// transaction. Build assembles the session's template/workspace once
+// the ids exist (the template embeds the §9.1 cron linkage via
+// cronsched.EmbedCronRefs; the workspace binds the volume).
+type CronSpawn struct {
+	CronSessionID string
+	Trigger       string // scheduled | manual
+	ProjectID     string
+	WorkspaceMode string // persistent | ephemeral
+	// PersistentVolumeID is the reused workspace_volumes row in
+	// persistent mode (empty = ephemeral: the row is created in-tx with
+	// VolumeLocation).
+	PersistentVolumeID string
+	VolumeLocation     json.RawMessage
+	Build              func(runID, sessionID, volumeID string) (template, workspace json.RawMessage, err error)
+}
+
 // Store is the scheduler's persistence seam (pgx implementation +
 // in-memory test double).
 type Store interface {
@@ -97,6 +167,54 @@ type Store interface {
 	AppendEvent(ctx context.Context, id, kind string, payload any) error
 	// SessionsByVMIDs maps provider VM ids to session rows (reaper).
 	SessionsByVMIDs(ctx context.Context, providerIDs []string) (map[string]SessionRow, error)
+	// ClearVM nulls the vm jsonb after a CONFIRMED teardown (the VMRef
+	// stays in the teardown_complete event payload). Terminal sessions
+	// stop rescanning and the reaper no longer maps the (gone) VM.
+	ClearVM(ctx context.Context, id string) error
+
+	// --- cron agent sessions (§9) ---
+
+	// ProjectStorage returns the resolved projects.storage location
+	// jsonb ({bucket,prefix}, §3.3); found=false when unset.
+	ProjectStorage(ctx context.Context, projectID string) (json.RawMessage, bool, error)
+	// InsertSession inserts an agent_sessions row in the given state.
+	InsertSession(ctx context.Context, projectID, state string, template, workspace json.RawMessage) (string, error)
+	// ClaimDueCron claims enabled definitions with next_run_at <= now
+	// (§9.2 SELECT … FOR UPDATE SKIP LOCKED): the recompute callback
+	// produces the NEW next_run_at which is stored at claim time — the
+	// advance IS the claim, so concurrent replicas never double-claim a
+	// tick. A recompute error (corrupt expression) parks the definition
+	// for cronReparseDelay and skips the tick.
+	ClaimDueCron(ctx context.Context, limit int, recompute func(def CronDefRow, now time.Time) (time.Time, error)) ([]CronDefRow, error)
+	// IncrementSkipCount bumps skipped_count on a skipped definition
+	// (§9.1 forbid: "increment skipped_count, log cron_skipped").
+	IncrementSkipCount(ctx context.Context, defID string) error
+	// ActiveCronRunSession returns the most recent run of the definition
+	// whose linked session is still non-terminal (the §9.1 concurrency
+	// policy probe — joins live session state, the authority).
+	ActiveCronRunSession(ctx context.Context, cronSessionID string) (runID, agentSessionID, sessionState string, found bool, err error)
+	// SpawnCronRun implements the §9.1 spawn transaction (see CronSpawn).
+	SpawnCronRun(ctx context.Context, spawn CronSpawn) (runID, sessionID string, err error)
+	// CronRunBySession resolves a session's cron linkage (run + webhook
+	// fields); found=false for plain sessions.
+	CronRunBySession(ctx context.Context, agentSessionID string) (CronRunContext, bool, error)
+	// MirrorCronRun mirrors a linked session's state into its run row
+	// (§9.2 "state mirrors agent_sessions.state"); finished also sets
+	// finished_at when not already set.
+	MirrorCronRun(ctx context.Context, agentSessionID, state string, finished bool) error
+	// VolumeByLastSession finds the workspace_volumes row whose
+	// last_session_id points at the session (post-run sync, §9.1).
+	VolumeByLastSession(ctx context.Context, sessionID string) (VolumeRow, bool, error)
+	// DeleteVolume removes a finalized ephemeral volume row (§9.1:
+	// "volume deleted after post-run sync" — the OBJECTS are deleted via
+	// the StorageProvider first).
+	DeleteVolume(ctx context.Context, id string) error
+	// EnsurePersistentVolumeID returns the persistent workspace volume
+	// row of one cron definition (§9.1: "one workspace_volumes row per
+	// cron session; reused across runs"), creating it when missing. The
+	// row is located through the definition's runs → their sessions →
+	// last_session_id (the schema has no cron_session_id column).
+	EnsurePersistentVolumeID(ctx context.Context, def CronDefRow, location json.RawMessage) (string, error)
 }
 
 // PGStore is the pgx-backed Store.
@@ -307,4 +425,283 @@ func sanitizeVMName(name string) string {
 		}
 	}
 	return string(out)
+}
+
+// ClearVM implements Store.
+func (s *PGStore) ClearVM(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agent_sessions SET vm = NULL WHERE id = $1`, id)
+	return err
+}
+
+// --- cron agent sessions (§9) ---
+
+// cronDefCols is the shared column list of the cron definition
+// projection (order matches scanCronDef).
+const cronDefCols = `id, project_id, name, schedule_cron, schedule_tz, template,
+	concurrency_policy, workspace_mode, COALESCE(webhook_url, ''),
+	COALESCE(webhook_secret, ''::bytea), enabled, next_run_at, last_run_at, skipped_count`
+
+func scanCronDef(row pgx.Row) (CronDefRow, error) {
+	var d CronDefRow
+	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.ScheduleCron, &d.ScheduleTZ, &d.Template,
+		&d.ConcurrencyPolicy, &d.WorkspaceMode, &d.WebhookURL, &d.WebhookSecret,
+		&d.Enabled, &d.NextRunAt, &d.LastRunAt, &d.SkippedCount)
+	return d, err
+}
+
+// ProjectStorage implements Store.
+func (s *PGStore) ProjectStorage(ctx context.Context, projectID string) (json.RawMessage, bool, error) {
+	var raw json.RawMessage
+	err := s.pool.QueryRow(ctx, `SELECT storage FROM projects WHERE id = $1`, projectID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false, nil
+	}
+	return raw, true, nil
+}
+
+// InsertSession implements Store.
+func (s *PGStore) InsertSession(ctx context.Context, projectID, state string, template, workspace json.RawMessage) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO agent_sessions (project_id, state, template, workspace)
+		VALUES ($1, $2, $3, $4) RETURNING id
+	`, projectID, state, template, workspace).Scan(&id)
+	return id, err
+}
+
+// ClaimDueCron implements Store: one transaction holds the §9.2
+// SELECT … FOR UPDATE SKIP LOCKED while the Go-side cron expression is
+// evaluated; storing the recomputed next_run_at releases the claim.
+func (s *PGStore) ClaimDueCron(ctx context.Context, limit int, recompute func(def CronDefRow, now time.Time) (time.Time, error)) ([]CronDefRow, error) {
+	now := time.Now()
+	rx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rx.Rollback(ctx) }()
+	rows, err := rx.Query(ctx, `
+		SELECT `+cronDefCols+`
+		FROM cron_agent_sessions
+		WHERE enabled AND next_run_at <= $1
+		ORDER BY next_run_at, id
+		LIMIT $2
+		FOR UPDATE SKIP LOCKED
+	`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defs := []CronDefRow{}
+	for rows.Next() {
+		d, err := scanCronDef(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		defs = append(defs, d)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, d := range defs {
+		next, err := recompute(d, now)
+		if err != nil || next.IsZero() || !next.After(now) {
+			// §9.2 recompute must always advance; a broken expression
+			// parks the definition (skipping ticks) instead of spinning.
+			next = now.Add(cronReparseDelay)
+		}
+		if _, err := rx.Exec(ctx, `
+			UPDATE cron_agent_sessions
+			SET next_run_at = $2, last_run_at = now(), updated_at = now()
+			WHERE id = $1
+		`, d.ID, next); err != nil {
+			return nil, err
+		}
+	}
+	if err := rx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return defs, nil
+}
+
+// IncrementSkipCount implements Store.
+func (s *PGStore) IncrementSkipCount(ctx context.Context, defID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE cron_agent_sessions SET skipped_count = skipped_count + 1, updated_at = now()
+		WHERE id = $1
+	`, defID)
+	return err
+}
+
+// ActiveCronRunSession implements Store: the newest run whose linked
+// session has not reached a §7.1 terminal state.
+func (s *PGStore) ActiveCronRunSession(ctx context.Context, cronSessionID string) (string, string, string, bool, error) {
+	var runID, sessID, state string
+	err := s.pool.QueryRow(ctx, `
+		SELECT r.id, r.agent_session_id, s.state
+		FROM cron_agent_session_runs r
+		JOIN agent_sessions s ON s.id = r.agent_session_id
+		WHERE r.cron_session_id = $1
+		  AND s.state NOT IN ('completed','failed','canceled')
+		ORDER BY r.created_at DESC, r.id DESC
+		LIMIT 1
+	`, cronSessionID).Scan(&runID, &sessID, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", false, nil
+	}
+	if err != nil {
+		return "", "", "", false, err
+	}
+	return runID, sessID, state, true, nil
+}
+
+// SpawnCronRun implements Store (see CronSpawn for the transaction
+// shape): run row → ephemeral volume row → linked session → back-fill
+// the linkage, all in one tx.
+func (s *PGStore) SpawnCronRun(ctx context.Context, spawn CronSpawn) (string, string, error) {
+	rx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer func() { _ = rx.Rollback(ctx) }()
+	var runID string
+	if err := rx.QueryRow(ctx, `
+		INSERT INTO cron_agent_session_runs (cron_session_id, trigger, state, started_at)
+		VALUES ($1, $2, 'scheduled', now()) RETURNING id
+	`, spawn.CronSessionID, spawn.Trigger).Scan(&runID); err != nil {
+		return "", "", err
+	}
+	volumeID := spawn.PersistentVolumeID
+	if spawn.WorkspaceMode != "persistent" || volumeID == "" {
+		// §9.1 ephemeral: a fresh volume row per run (deleted after the
+		// post-run sync); persistent rows are created by the caller.
+		if err := rx.QueryRow(ctx, `
+			INSERT INTO workspace_volumes (project_id, mode, location)
+			VALUES ($1, 'ephemeral', $2) RETURNING id
+		`, spawn.ProjectID, spawn.VolumeLocation).Scan(&volumeID); err != nil {
+			return "", "", err
+		}
+	}
+	// Placeholder shapes first (the build callback needs both ids);
+	// the rebuilt values land before commit.
+	var sessionID string
+	if err := rx.QueryRow(ctx, `
+		INSERT INTO agent_sessions (project_id, state, template, workspace)
+		VALUES ($1, 'scheduled', '{}', '{}') RETURNING id
+	`, spawn.ProjectID).Scan(&sessionID); err != nil {
+		return "", "", err
+	}
+	if _, err := rx.Exec(ctx, `
+		UPDATE cron_agent_session_runs SET agent_session_id = $2 WHERE id = $1
+	`, runID, sessionID); err != nil {
+		return "", "", err
+	}
+	if _, err := rx.Exec(ctx, `
+		UPDATE workspace_volumes SET last_session_id = $2 WHERE id = $1
+	`, volumeID, sessionID); err != nil {
+		return "", "", err
+	}
+	template, workspace, err := spawn.Build(runID, sessionID, volumeID)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := rx.Exec(ctx, `
+		UPDATE agent_sessions SET template = $2, workspace = $3 WHERE id = $1
+	`, sessionID, template, workspace); err != nil {
+		return "", "", err
+	}
+	if err := rx.Commit(ctx); err != nil {
+		return "", "", err
+	}
+	return runID, sessionID, nil
+}
+
+// CronRunBySession implements Store.
+func (s *PGStore) CronRunBySession(ctx context.Context, agentSessionID string) (CronRunContext, bool, error) {
+	var cc CronRunContext
+	err := s.pool.QueryRow(ctx, `
+		SELECT r.id, r.cron_session_id, COALESCE(r.agent_session_id::text, ''), r.trigger, r.state,
+		       r.started_at, r.finished_at,
+		       d.webhook_url IS NOT NULL, COALESCE(d.webhook_url, ''), COALESCE(d.webhook_secret, ''::bytea)
+		FROM cron_agent_session_runs r
+		JOIN cron_agent_sessions d ON d.id = r.cron_session_id
+		WHERE r.agent_session_id = $1
+		ORDER BY r.created_at DESC, r.id DESC
+		LIMIT 1
+	`, agentSessionID).Scan(&cc.ID, &cc.CronSessionID, &cc.AgentSessionID, &cc.Trigger, &cc.State,
+		&cc.StartedAt, &cc.FinishedAt, &cc.WebhookConfigured, &cc.WebhookURL, &cc.WebhookSecret)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CronRunContext{}, false, nil
+	}
+	if err != nil {
+		return CronRunContext{}, false, err
+	}
+	return cc, true, nil
+}
+
+// MirrorCronRun implements Store.
+func (s *PGStore) MirrorCronRun(ctx context.Context, agentSessionID, state string, finished bool) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE cron_agent_session_runs
+		SET state = $2,
+		    finished_at = CASE WHEN $3 AND finished_at IS NULL THEN now() ELSE finished_at END
+		WHERE agent_session_id = $1
+	`, agentSessionID, state, finished)
+	return err
+}
+
+// VolumeByLastSession implements Store.
+func (s *PGStore) VolumeByLastSession(ctx context.Context, sessionID string) (VolumeRow, bool, error) {
+	var v VolumeRow
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, mode, COALESCE(location, 'null'::jsonb)
+		FROM workspace_volumes WHERE last_session_id = $1
+	`, sessionID).Scan(&v.ID, &v.Mode, &v.Location)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return VolumeRow{}, false, nil
+	}
+	if err != nil {
+		return VolumeRow{}, false, err
+	}
+	return v, true, nil
+}
+
+// DeleteVolume implements Store.
+func (s *PGStore) DeleteVolume(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM workspace_volumes WHERE id = $1`, id)
+	return err
+}
+
+// EnsurePersistentVolumeID implements Store (see interface doc): the
+// definition's persistent volume is found through its runs' sessions.
+func (s *PGStore) EnsurePersistentVolumeID(ctx context.Context, def CronDefRow, location json.RawMessage) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `
+		SELECT v.id
+		FROM workspace_volumes v
+		JOIN agent_sessions s ON s.id = v.last_session_id
+		JOIN cron_agent_session_runs r ON r.agent_session_id = s.id
+		WHERE v.mode = 'persistent' AND r.cron_session_id = $1
+		ORDER BY v.created_at, v.id
+		LIMIT 1
+	`, def.ID).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO workspace_volumes (project_id, mode, location)
+		VALUES ($1, 'persistent', $2) RETURNING id
+	`, def.ProjectID, location).Scan(&id); err != nil {
+		return "", err
+	}
+	return id, nil
 }

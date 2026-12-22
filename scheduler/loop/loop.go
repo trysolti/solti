@@ -12,8 +12,10 @@ import (
 	"github.com/solti-oss/solti/internal/metrics"
 	"github.com/solti-oss/solti/internal/provider/compute"
 	"github.com/solti-oss/solti/internal/provider/router"
+	"github.com/solti-oss/solti/internal/provider/storage"
 	"github.com/solti-oss/solti/internal/provider/userdata"
 	"github.com/solti-oss/solti/internal/redisx"
+	"github.com/solti-oss/solti/internal/secretsbox"
 	"github.com/solti-oss/solti/internal/vmtoken"
 )
 
@@ -61,6 +63,17 @@ type Loop struct {
 	// cooldowns; nil = single-replica in-process behavior).
 	Coord *redisx.Coordination
 
+	// Storage is the §3.3 StorageProvider (§7.1 terminal-state workspace
+	// sync + §9.1 workspace volumes; nil = no object sync, volume rows
+	// still track runs).
+	Storage storage.StorageProvider
+	// Sealer unseals §9.2 webhook secrets at fire time (§12). nil =
+	// webhook delivery is skipped with a warning.
+	Sealer *secretsbox.Sealer
+	// WebhookBackoffs overrides the §9.1 retry ladder (tests); nil =
+	// 1s/10s/60s.
+	WebhookBackoffs []time.Duration
+
 	// Cooldown knobs (tests may shorten); zero values fall back to the
 	// §8 defaults.
 	ProvisionCooldown time.Duration
@@ -87,8 +100,8 @@ type costEstimator interface {
 }
 
 // Run executes the tick loop until ctx is canceled: provision →
-// supervise → teardown/idle-kill passes each tick, the orphan reaper
-// hourly (§8).
+// supervise → cron → teardown/idle-kill passes each tick, the orphan
+// reaper hourly (§8, §9).
 func (l *Loop) Run(ctx context.Context) error {
 	tick := l.Tick
 	if tick <= 0 {
@@ -101,6 +114,7 @@ func (l *Loop) Run(ctx context.Context) error {
 		l.SupervisePass(ctx)
 		l.IdleKillPass(ctx)
 		l.ProvisionPass(ctx, ClaimBatchSize)
+		l.CronPass(ctx)
 		select {
 		case <-ctx.Done():
 			l.Log.Info("scheduler loop stopped")
@@ -227,10 +241,7 @@ func (l *Loop) provisionSession(ctx context.Context, sess SessionRow) {
 		DiskGB:    l.DiskGB,
 		ImageRef:  imageRef,
 		UserData:  payload,
-		Labels: map[string]string{
-			"solti_session": sess.ID,
-			"solti_source":  dec.Source,
-		},
+		Labels:    sessionLabels(sess, dec.Source),
 	}
 	provCtx, cancel := context.WithTimeout(ctx, ProvisionTimeout)
 	defer cancel()
@@ -289,9 +300,25 @@ func (l *Loop) imageRef(ctx context.Context, region string) (string, error) {
 	return "", fmt.Errorf("stock image resolution requires an ImageBaker")
 }
 
+// sessionLabels builds the provider VM labels (§9.1: cron-spawned
+// sessions carry the cron_session_id/cron_run_id labels from their
+// template linkage marker).
+func sessionLabels(sess SessionRow, source string) map[string]string {
+	labels := map[string]string{
+		"solti_session": sess.ID,
+		"solti_source":  source,
+	}
+	for k, v := range cronVMLabels(sess.Template) {
+		labels[k] = v
+	}
+	return labels
+}
+
 // SupervisePass advances in-flight sessions (§8): provisioning → booting
 // on provider RUNNING; stalled provisions fail; tearing_down sessions
-// get their idempotent teardown and land completed.
+// get their idempotent teardown and land completed; canceled sessions
+// with a VM record get their teardown + sync too (API cancel, cron
+// replace/delete land them straight in canceled, §7.1/§9.1).
 func (l *Loop) SupervisePass(ctx context.Context) {
 	l.runPass(ctx, "supervise", func(ctx context.Context) {
 		// Provisioning → booting/failed.
@@ -311,6 +338,19 @@ func (l *Loop) SupervisePass(ctx context.Context) {
 		}
 		for _, sess := range tearing {
 			l.completeTeardown(ctx, sess, StateCompleted)
+		}
+		// canceled-with-VM cleanup (VM teardown + §7.1 sync; completeTeardown
+		// clears the vm column after a confirmed teardown, bounding the scan).
+		canceled, err := l.Store.ByState(ctx, []string{StateCanceled}, 100)
+		if err != nil {
+			l.Log.Error("list canceled sessions", "err", err)
+			return
+		}
+		for _, sess := range canceled {
+			if parseVMRef(sess.VM).ProviderID == "" {
+				continue
+			}
+			l.completeTeardown(ctx, sess, StateCanceled)
 		}
 	})
 }
@@ -422,11 +462,13 @@ func (l *Loop) ReapPass(ctx context.Context) {
 	})
 }
 
-// completeTeardown tears the VM down (idempotent) and lands the session
-// in the terminal state (§7.1). The §8 teardown lock serializes the
-// teardown across replicas (CAS state guard remains the correctness
-// authority). Workspace/chat.jsonl sync happens with the storage wiring
-// (W4 packaging) — tracked in the repo README.
+// completeTeardown tears the VM down (idempotent), syncs the workspace
+// (§7.1: chat.jsonl + volume — objects were uploaded by the VM via the
+// bundle presigned PUTs; teardown finalizes the volume bookkeeping),
+// and lands the session in the terminal state (§7.1). The §8 teardown
+// lock serializes the teardown across replicas (CAS state guard remains
+// the correctness authority). For cron-linked sessions the run row is
+// mirrored (§9.2) and the completion webhook fires (§9.1).
 func (l *Loop) completeTeardown(ctx context.Context, sess SessionRow, terminalState string) {
 	release, ok := l.Coord.Acquire(ctx, "teardown/"+sess.ID, TeardownLockTTL)
 	if !ok {
@@ -443,11 +485,29 @@ func (l *Loop) completeTeardown(ctx context.Context, sess SessionRow, terminalSt
 		}
 		l.Metrics.VMTeardown.WithLabelValues(string(ref.Provider), "ok").Inc()
 	}
+	// §7.1: workspace sync BEFORE the row closes. Failure keeps the
+	// session in tearing_down (or canceled-with-VM) for the next tick.
+	if err := l.syncWorkspace(ctx, sess); err != nil {
+		l.Log.Warn("workspace sync failed; teardown retries next tick", "session", sess.ID, "err", err)
+		return
+	}
 	ok, err := l.Store.Transition(ctx, sess.ID, []string{StateTearingDown}, terminalState, "")
 	if err == nil && ok {
 		l.Store.AppendEvent(ctx, sess.ID, "teardown_complete", map[string]any{"terminal": terminalState})
 		l.Metrics.SessionTransitions.WithLabelValues(StateTearingDown, terminalState).Inc()
 	}
+	if vm.ProviderID != "" {
+		// The VMRef is preserved in the event payload; clearing the column
+		// bounds the canceled-with-VM rescan and unmaps the (gone) VM from
+		// the reaper.
+		l.Store.AppendEvent(ctx, sess.ID, "vm_record_released", map[string]any{
+			"provider": vm.Provider, "provider_id": vm.ProviderID, "zone": vm.Zone,
+		})
+		if err := l.Store.ClearVM(ctx, sess.ID); err != nil {
+			l.Log.Warn("vm record clear failed", "session", sess.ID, "err", err)
+		}
+	}
+	l.finishCronRun(ctx, sess, terminalState)
 }
 
 // failSession lands a session in failed with a reason (§7.1).
@@ -457,6 +517,9 @@ func (l *Loop) failSession(ctx context.Context, sess SessionRow, reason string) 
 		l.Store.AppendEvent(ctx, sess.ID, "failed", map[string]any{"reason": reason})
 		l.Metrics.SessionTransitions.WithLabelValues(sess.State, StateFailed).Inc()
 		l.Log.Warn("session failed", "session", sess.ID, "reason", reason)
+		// §9: cron runs mirror the failure and fire the failure webhook
+		// (no-op for plain sessions).
+		l.finishCronRun(ctx, sess, StateFailed)
 	}
 }
 

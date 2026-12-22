@@ -27,6 +27,16 @@ type memStore struct {
 	mu       sync.Mutex
 	sessions map[string]SessionRow
 	events   []struct{ id, kind string }
+
+	// §9 cron state (see cron_test.go for the method set).
+	cronDefs       map[string]*CronDefRow
+	cronRuns       map[string]*CronRunRow
+	cronRunOrder   []string
+	volumes        map[string]VolumeRow
+	volumeSessions map[string]string // volume id → last_session_id
+	volumeCron     map[string]string // volume id → cron session id (persistent)
+	workspaceOf    map[string]json.RawMessage
+	nextInsert     int
 }
 
 func newMemStore(sess ...SessionRow) *memStore {

@@ -30,6 +30,11 @@ type Set struct {
 	VMCallbacks    *prometheus.CounterVec
 	// HTTP requests served by the API.
 	HTTPRequests *prometheus.CounterVec
+	// Cron agent sessions (§9): spawns by trigger/result, forbid skips,
+	// completion webhooks by result.
+	CronSpawns   *prometheus.CounterVec
+	CronSkips    prometheus.Counter
+	CronWebhooks *prometheus.CounterVec
 	// Session-gateway tunnel surface (§7.3, §10.2): live rooms,
 	// viewer/worker connections (tunnel-count metric for the HPA),
 	// relayed frames, and the Redis bridge traffic.
@@ -89,6 +94,18 @@ func New() *Set {
 		Name: "solti_http_requests_total",
 		Help: "HTTP requests by method, route pattern and status.",
 	}, []string{"method", "route", "status"})
+	s.CronSpawns = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_cron_spawns_total",
+		Help: "Cron agent session spawns by trigger and result (§9.1).",
+	}, []string{"trigger", "result"})
+	s.CronSkips = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_cron_skips_total",
+		Help: "Cron ticks skipped by the forbid concurrency policy (§9.1).",
+	})
+	s.CronWebhooks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_cron_webhooks_total",
+		Help: "Cron completion webhook deliveries by result (§9.1: ok|abandoned|error|skipped|firing).",
+	}, []string{"result"})
 	s.GatewayRooms = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "solti_gateway_sessions",
 		Help: "Live tunnel rooms (sessions with at least one participant, §7.3).",
@@ -128,6 +145,9 @@ func New() *Set {
 		s.VMBootstraps,
 		s.VMCallbacks,
 		s.HTTPRequests,
+		s.CronSpawns,
+		s.CronSkips,
+		s.CronWebhooks,
 		s.GatewayRooms,
 		s.GatewayViewers,
 		s.GatewayWorkers,

@@ -1,10 +1,12 @@
 // solti-scheduler — session dispatch, cron agent session ticks,
-// idle-kill, teardown (solti-oss spec §2, §8, §9). W3 implements the
-// agent-session tick loop (§8: provision / supervise / idle-kill /
-// orphan reaper) against the single-cloud provider layer (§3.2–3.5);
-// W4 adds the Redis coordination layer (§8 locks/cooldowns via
-// SOLTI_REDIS_ADDR) for multi-replica safety. Cron dispatch (§9) lands
-// with its own pass (see scheduler/loop package comment).
+// idle-kill, teardown (solti-oss spec §2, §8, §9). The tick loop
+// (§8: provision / supervise / cron / idle-kill / orphan reaper) runs
+// against the single-cloud provider layer (§3.2–3.5); the Redis
+// coordination layer (§8 locks/cooldowns via SOLTI_REDIS_ADDR) makes it
+// multi-replica safe. Cron dispatch (§9) is the CronPass: due
+// definitions claimed with recomputed next_run_at, concurrency policy
+// evaluated, linked sessions spawned, terminal runs synced + webhooks
+// fired.
 package main
 
 import (
@@ -24,6 +26,7 @@ import (
 	"github.com/solti-oss/solti/internal/metrics"
 	"github.com/solti-oss/solti/internal/provider"
 	"github.com/solti-oss/solti/internal/redisx"
+	"github.com/solti-oss/solti/internal/secretsbox"
 	"github.com/solti-oss/solti/internal/vmtoken"
 	"github.com/solti-oss/solti/scheduler/loop"
 )
@@ -89,6 +92,27 @@ func run(cfg *config.Config, tick time.Duration, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = rdb.Close() }()
+	// §3.3 StorageProvider for the §7.1 terminal-state workspace sync +
+	// §9.1 cron workspace volumes (nil = no endpoint; sync skips).
+	storageProv, err := provider.Storage(cfg, provider.StorageDeps{
+		AccessKey: os.Getenv("SOLTI_STORAGE_ACCESS_KEY"),
+		SecretKey: os.Getenv("SOLTI_STORAGE_SECRET_KEY"),
+	})
+	if err != nil {
+		return err
+	}
+	// §12 sealer: unseals §9.2 cron webhook secrets at fire time (the
+	// same SOLTI_SECRETS_KEY the api seals them with). Absent = webhook
+	// delivery is skipped with a warning.
+	var sealer *secretsbox.Sealer
+	if secretsKey := os.Getenv(cfg.Security.SecretsKeyEnv); secretsKey != "" {
+		sealer, err = secretsbox.New([]byte(secretsKey))
+		if err != nil {
+			return err
+		}
+	} else {
+		logger.Warn("session-secrets key unset on the scheduler; cron webhook delivery is disabled", "env", cfg.Security.SecretsKeyEnv)
+	}
 	l := &loop.Loop{
 		Store:       loop.NewPGStore(pool),
 		Compute:     prov,
@@ -99,6 +123,8 @@ func run(cfg *config.Config, tick time.Duration, logger *slog.Logger) error {
 		Metrics:     metricsSet,
 		Log:         logger,
 		Coord:       rdb.Coordination(logger),
+		Storage:     storageProv,
+		Sealer:      sealer,
 		Cloud:       cfg.Deployment.Cloud,
 		Region:      cfg.Deployment.Region,
 		ProjectID:   cfg.Deployment.ProjectID,
