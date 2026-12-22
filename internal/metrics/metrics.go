@@ -30,6 +30,16 @@ type Set struct {
 	VMCallbacks    *prometheus.CounterVec
 	// HTTP requests served by the API.
 	HTTPRequests *prometheus.CounterVec
+	// Session-gateway tunnel surface (§7.3, §10.2): live rooms,
+	// viewer/worker connections (tunnel-count metric for the HPA),
+	// relayed frames, and the Redis bridge traffic.
+	GatewayRooms         prometheus.Gauge
+	GatewayViewers       prometheus.Gauge
+	GatewayWorkers       prometheus.Gauge
+	GatewayHeldFrames    prometheus.Gauge
+	GatewayFrames        *prometheus.CounterVec
+	GatewayBridgeMsgs    *prometheus.CounterVec
+	GatewayWSAuthRejects prometheus.Counter
 }
 
 // New builds and registers the metric set (includes Go runtime +
@@ -79,6 +89,34 @@ func New() *Set {
 		Name: "solti_http_requests_total",
 		Help: "HTTP requests by method, route pattern and status.",
 	}, []string{"method", "route", "status"})
+	s.GatewayRooms = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "solti_gateway_sessions",
+		Help: "Live tunnel rooms (sessions with at least one participant, §7.3).",
+	})
+	s.GatewayViewers = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "solti_gateway_viewers",
+		Help: "Live human viewer WebSocket connections (§7.3).",
+	})
+	s.GatewayWorkers = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "solti_gateway_workers",
+		Help: "Live worker tunnel connections (§7.3; custom tunnel-count HPA metric, §10.2).",
+	})
+	s.GatewayHeldFrames = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "solti_gateway_held_frames",
+		Help: "Viewer frames buffered while no worker is attached (held-message buffer).",
+	})
+	s.GatewayFrames = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_gateway_frames_total",
+		Help: "Relayed tunnel frames by direction (vw = viewer→worker, wv = worker→viewer).",
+	}, []string{"direction"})
+	s.GatewayBridgeMsgs = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "solti_gateway_bridge_messages_total",
+		Help: "Redis Pub/Sub bridge messages (§10.2 gw:tunnel:{sessionID}) by direction.",
+	}, []string{"direction"})
+	s.GatewayWSAuthRejects = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_gateway_ws_auth_rejects_total",
+		Help: "WebSocket handshakes rejected by token verification (§12).",
+	})
 
 	reg.MustRegister(
 		s.SessionTransitions,
@@ -90,6 +128,13 @@ func New() *Set {
 		s.VMBootstraps,
 		s.VMCallbacks,
 		s.HTTPRequests,
+		s.GatewayRooms,
+		s.GatewayViewers,
+		s.GatewayWorkers,
+		s.GatewayHeldFrames,
+		s.GatewayFrames,
+		s.GatewayBridgeMsgs,
+		s.GatewayWSAuthRejects,
 	)
 	return s
 }

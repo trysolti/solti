@@ -196,7 +196,7 @@ func TestRedisBusPubSub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Pub/Sub delivery is asynchronous; allow the subscription to settle.
+	// Pub/Sub delivery is asynchronous; let the RedisBus subscriber settle.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		if err := bus.Publish(ctx, "gw:tunnel:s1", []byte("bridge")); err != nil {
