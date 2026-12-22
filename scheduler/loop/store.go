@@ -54,8 +54,11 @@ type SessionRow struct {
 // VMRefJSON is the shape stored in agent_sessions.vm (§6.2): VMRef +
 // size + spot + region/zone + PlacementDecision metadata.
 type VMRefJSON struct {
-	Provider   string          `json:"provider"`
-	ProviderID string          `json:"provider_id"`
+	Provider   string `json:"provider"`
+	ProviderID string `json:"provider_id"`
+	// MetadataID is the §7.2 binding id (the metadata-server instance id
+	// the VM self-reports); empty on single-identifier providers.
+	MetadataID string          `json:"metadata_id,omitempty"`
 	Zone       string          `json:"zone"`
 	Region     string          `json:"region"`
 	Size       json.RawMessage `json:"size,omitempty"`

@@ -57,6 +57,10 @@ func TestComputeProvisionContract(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"name":"op-insert","status":"DONE"}`))
 			return true
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/proj-test/zones/us-central1-a/instances/solti-sess-1":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"name":"solti-sess-1","id":"123456789012345678","status":"RUNNING","zone":"projects/p/zones/us-central1-a"}`))
+			return true
 		}
 		return false
 	})
@@ -79,6 +83,11 @@ func TestComputeProvisionContract(t *testing.T) {
 	}
 	if ref.Provider != compute.GCP || ref.ProviderID != "solti-sess-1" || ref.Zone != "us-central1-a" {
 		t.Fatalf("ref = %+v", ref)
+	}
+	// §7.2: the provisioning record carries the METADATA-SERVER instance
+	// id (what the VM self-reports) alongside the name.
+	if ref.MetadataID != "123456789012345678" {
+		t.Fatalf("ref.MetadataID = %q, want the numeric instance id", ref.MetadataID)
 	}
 	if insertCalls != 1 || opPolls != 1 {
 		t.Fatalf("insert=%d polls=%d", insertCalls, opPolls)

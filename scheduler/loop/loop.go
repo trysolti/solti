@@ -188,6 +188,7 @@ func (l *Loop) provisionSession(ctx context.Context, sess SessionRow) {
 	vm := VMRefJSON{
 		Provider:   string(ref.Provider),
 		ProviderID: ref.ProviderID,
+		MetadataID: ref.MetadataID,
 		Zone:       ref.Zone,
 		Region:     ref.Region,
 		Spot:       spec.Spot,

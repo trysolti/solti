@@ -256,6 +256,7 @@ type metadataItem struct {
 // instance is the subset of the get/list response Solti reads.
 type instance struct {
 	Name   string `json:"name"`
+	ID     string `json:"id"`
 	Status string `json:"status"`
 	Zone   string `json:"zone"`
 }
@@ -323,6 +324,20 @@ func (c *Compute) Provision(ctx context.Context, spec compute.VMSpec) (compute.V
 	}
 	if err := c.waitOperation(ctx, spec.Zone, op.Name); err != nil {
 		return compute.VMRef{}, err
+	}
+	// Capture the metadata-server instance id for §7.2 token binding:
+	// the VM self-reports THIS id (instance/id), so the provisioning
+	// record must carry it, not just the name.
+	var in instance
+	resp2, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/projects/%s/zones/%s/instances/%s", c.ProjectID, spec.Zone, spec.Name), nil, &in)
+	if err == nil && resp2.StatusCode == http.StatusOK && in.ID != "" {
+		return compute.VMRef{
+			Provider:   compute.GCP,
+			ProviderID: spec.Name,
+			MetadataID: in.ID,
+			Zone:       spec.Zone,
+			Region:     spec.Region,
+		}, nil
 	}
 	return compute.VMRef{
 		Provider:   compute.GCP,

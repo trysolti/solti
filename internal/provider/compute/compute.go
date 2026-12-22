@@ -54,6 +54,12 @@ type VMRef struct {
 	ProviderID string
 	Zone       string
 	Region     string
+	// MetadataID is the OPTIONAL provider metadata-server instance id
+	// (GCP numeric instance id; AWS i-... equals ProviderID). §7.2 token
+	// binding compares the VM's metadata-server-fetched id against this
+	// value; empty means "compare ProviderID" (single-identifier
+	// providers).
+	MetadataID string
 }
 
 // VMState is the provider-side lifecycle state.

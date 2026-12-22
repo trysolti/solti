@@ -230,9 +230,16 @@ func vmRefProviderID(vm json.RawMessage) string {
 	}
 	var ref struct {
 		ProviderID string `json:"provider_id"`
+		MetadataID string `json:"metadata_id"`
 	}
 	if err := json.Unmarshal(vm, &ref); err != nil {
 		return ""
+	}
+	// §7.2: the VM self-reports the metadata-server instance id — compare
+	// against the recorded metadata id when the provider carries one
+	// (GCP numeric instance id), else the provider id.
+	if ref.MetadataID != "" {
+		return ref.MetadataID
 	}
 	return ref.ProviderID
 }
