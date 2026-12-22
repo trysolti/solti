@@ -372,12 +372,22 @@ log "workspace sync verification: transcript survives, ephemeral workspace delet
 tr_loc2=$(curl -fsS -o /dev/null -w '%{redirect_url}' \
   "$DASH/v1/orgs/$org_id/projects/$proj_id/cron-agent-sessions/$cron_id/runs/$cron_run/transcript" \
   -H 'Host: solti.local' -H "Authorization: Bearer $access")
-# kubectl --rm prints pod-lifecycle noise to stdout too — bracket the
-# body with markers and cut it out.
-tr_raw=$(kubectl -n "$NS" run curl-transcript --rm -i --restart=Never \
+# Deterministic: run the fetch pod detached and read its LOGS (kubectl
+# run -i attach is flaky and --rm noise leaks into stdout).
+kubectl -n "$NS" delete pod curl-transcript --ignore-not-found >/dev/null 2>&1 || true
+kubectl -n "$NS" run curl-transcript --restart=Never \
   --image=curlimages/curl:8.10.1 --image-pull-policy=IfNotPresent -- \
-  /bin/sh -c 'echo TRBEGIN; curl -fsSL "$0"; echo TREND' "$tr_loc2")
-tr_body=$(printf '%s\n' "$tr_raw" | sed -n 's/.*TRBEGIN\(.*\)TREND.*/\1/p')
+  /bin/sh -c 'curl -fsSL "$0"' "$tr_loc2" >/dev/null
+phase=""
+deadline=$((SECONDS + 90))
+while [ $SECONDS -lt $deadline ]; do
+  phase=$(kubectl -n "$NS" get pod curl-transcript -o jsonpath='{.status.phase}' 2>/dev/null || echo "")
+  case "$phase" in Succeeded|Failed) break ;; esac
+  sleep 2
+done
+[ "$phase" = "Succeeded" ] || { kubectl -n "$NS" logs curl-transcript 2>/dev/null | tail -3; kubectl -n "$NS" delete pod curl-transcript --ignore-not-found >/dev/null 2>&1 || true; fail "transcript fetch pod = $phase"; }
+tr_body=$(kubectl -n "$NS" logs curl-transcript)
+kubectl -n "$NS" delete pod curl-transcript --ignore-not-found >/dev/null 2>&1 || true
 [ "$tr_body" = "$CHAT_BODY" ] || fail "transcript round-trip mismatch: $tr_body"
 log "PASS: transcript survived the ephemeral cleanup (§9.1 layout)"
 ws_code=$(curl -s -o /dev/null -w '%{http_code}' --aws-sigv4 "aws:amz:us-east-1:s3" --user "$STORE_ACCESS:$STORE_SECRET" \
