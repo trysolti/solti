@@ -1,9 +1,11 @@
 // Contract tests for the Azure provider (solti-oss spec §3.2/§3.3/§7.4,
-// G-PROV: azure exercised via contract tests only — the deployment SP is
-// Reader-only, so no live e2e is possible; see the change 003 report).
+// G-PROV: azure exercised via contract tests, now joined by the capped
+// live e2e (tools/live-e2e-azure.sh) after the deployment SP gained
+// RG-scoped Contributor/Network Contributor on scarcity-e2e-rg).
 // The httptest fakes verify the ARM/Blob request SHAPES (spot priority,
-// no SSH, no managed identity, per-session NIC, tags) and the OAuth /
-// SAS flows against hand-built token servers.
+// no password auth, throwaway-key-only SSH, no managed identity,
+// per-session NIC, tags) and the OAuth / SAS flows against hand-built
+// token servers.
 package azure
 
 import (
@@ -11,6 +13,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -250,7 +253,8 @@ func TestProvisionSpotVMShape(t *testing.T) {
 		t.Fatalf("NIC tags = %v", nicTags)
 	}
 
-	// VM shape: spot priority + delete eviction, no SSH, no identity,
+	// VM shape: spot priority + delete eviction, throwaway-key-only SSH
+	// (no password, no private material), no identity,
 	// delete-on-delete disk, customData base64.
 	vmProps := vmBody["properties"].(map[string]any)
 	if vmProps["priority"] != "Spot" || vmProps["evictionPolicy"] != "Delete" {
@@ -261,8 +265,31 @@ func TestProvisionSpotVMShape(t *testing.T) {
 	if linux["disablePasswordAuthentication"] != true {
 		t.Fatal("password auth must be disabled")
 	}
-	if _, hasKeys := linux["ssh"]; hasKeys {
-		t.Fatal("linuxConfiguration must carry no ssh key material (no port 22)")
+	// ARM rejects a Linux osProfile with NO auth method (live-proven),
+	// so exactly ONE throwaway ed25519 public key must be present — the
+	// private side never exists, and port 22 has no inbound route (no
+	// public IP, no NSG allow rule). Pin the least-privileged shape.
+	sshKeys, ok := linux["ssh"].(map[string]any)["publicKeys"].([]any)
+	if !ok || len(sshKeys) != 1 {
+		t.Fatalf("linuxConfiguration must carry exactly one throwaway ssh public key: %v", linux["ssh"])
+	}
+	key := sshKeys[0].(map[string]any)
+	if key["path"] != "/home/solti/.ssh/authorized_keys" || !strings.HasPrefix(key["keyData"].(string), "ssh-ed25519 ") {
+		t.Fatalf("throwaway ssh key = %v", key)
+	}
+	// Structural guarantee that ONLY a public key is ever sent: the
+	// OpenSSH blob must decode to exactly type-string + 32 bytes (a
+	// 64-byte second field would be an ed25519 PRIVATE key — a real bug
+	// the live API rejected once; never re-introduce it).
+	blob, err := base64.StdEncoding.DecodeString(strings.Fields(key["keyData"].(string))[1])
+	if err != nil {
+		t.Fatalf("keyData base64: %v", err)
+	}
+	if len(blob) != 4+11+4+32 {
+		t.Fatalf("ssh blob must be exactly ed25519 public-key sized (51 bytes), got %d", len(blob))
+	}
+	if string(blob[4:15]) != "ssh-ed25519" || binary.BigEndian.Uint32(blob[15:19]) != 32 {
+		t.Fatalf("ssh blob fields = %x", blob[:19])
 	}
 	if _, hasIdentity := vmBody["identity"]; hasIdentity {
 		t.Fatal("VM must carry no managed identity (workers get no cloud identity)")
@@ -400,8 +427,10 @@ func TestTeardownDeletesVMAndNICIdempotently(t *testing.T) {
 
 func TestListOrphansFilterAndClientRefilter(t *testing.T) {
 	c, _ := testCompute(t, func(c *Compute, w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Query().Get("$filter") != "tagName eq 'solti_managed' and tagValue eq 'true'" {
-			t.Fatalf("server-side managed-tag filter missing: %s %s", r.Method, r.URL.RawQuery)
+		// The RP-scoped VM list must carry NO $filter (ARM 400s on it —
+		// live-proven); the client re-filters instead.
+		if r.Method != http.MethodGet || r.URL.Query().Get("$filter") != "" {
+			t.Errorf("VM list must not carry $filter (ARM rejects it): %s %s", r.Method, r.URL.RawQuery)
 		}
 		w.Write([]byte(`{"value":[` +
 			`{"name":"solti-orphan","location":"eastus","tags":{"solti_managed":"true","solti_session":"sess-orphan"},"properties":{"vmId":"id-1"}},` +

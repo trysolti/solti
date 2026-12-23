@@ -3,12 +3,22 @@
 //
 // Provisioning hygiene mirrors the GCP/AWS providers: Spot priority
 // with Delete eviction, boot disk deleteOption=Delete, managed tags
-// (solti_managed / solti_session + cron linkage), NO SSH (osProfile
-// disables password auth, carries no public keys), NO managed identity
-// on the VM (workers receive no cloud identity), and no inbound NSG
-// rule is ever created — the §7.2 traffic is outbound-only through the
-// deployment's own subnet (the operator-provided
-// deployment.vm.subnet_id; additive §3.1 key, documented in config).
+// (solti_managed / solti_session + cron linkage), NO password auth and
+// NO managed identity on the VM (workers receive no cloud identity),
+// and no inbound NSG rule is ever created — the §7.2 traffic is
+// outbound-only through the deployment's own subnet (the
+// operator-provided deployment.vm.subnet_id; additive §3.1 key,
+// documented in config).
+//
+// SSH: ARM rejects any Linux osProfile that carries neither an SSH
+// key nor a password (live-proven: InvalidParameter "Authentication
+// using either SSH or by user name and password must be enabled"), and
+// osProfile (customData) itself is mandatory. So each Provision embeds
+// a THROWAWAY per-session PUBLIC key generated in memory — the private
+// side is discarded before Provision returns and is never stored or
+// sent anywhere. Port 22 has no inbound route regardless: no public IP
+// is attached and no NSG/allow rule is ever created, so the key is
+// unusable even if a key were leaked.
 //
 // Each session gets its own NIC in that subnet (created at provision,
 // deleted at teardown). The VM is created with the §7.2 cloud-init
@@ -18,7 +28,10 @@ package azure
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -58,6 +71,9 @@ type Compute struct {
 	Tokens *TokenProvider
 	// HTTPClient overrides the client (tests); nil = 60s default.
 	HTTPClient *http.Client
+	// PollLog, when set, receives one line per async-operation poll
+	// (live e2e observability); nil in production (silent).
+	PollLog io.Writer
 	// armBase is the management endpoint (tests swap in httptest).
 	armBase string
 	// pollInterval spaces async-operation polls (tests shrink it).
@@ -168,6 +184,7 @@ func (c *Compute) waitAsync(ctx context.Context, header http.Header) error {
 	if interval <= 0 {
 		interval = time.Second
 	}
+	emptyBodies := 0 // consecutive unusable poll bodies (reset on progress)
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
@@ -177,21 +194,32 @@ func (c *Compute) waitAsync(ctx context.Context, header http.Header) error {
 		if client == nil {
 			client = &http.Client{Timeout: 30 * time.Second}
 		}
+		// The operation-status endpoint sits on the management plane and
+		// REQUIRES the same Bearer token (missing auth made every poll
+		// return 401 with a status-less JSON body — an infinite loop, the
+		// live-proven stall).
+		if token, tokErr := c.Tokens.ARMToken(ctx); tokErr == nil {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return fmt.Errorf("%w: poll async operation: %v", compute.ErrProviderUnavailable, err)
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
+		// The operation-status endpoint is management-plane too: a 4xx/5xx
+		// here is fatal, not "keep waiting" (an auth/URL problem would
+		// otherwise loop forever — live-proven stall).
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("%w: poll async operation: HTTP %d: %.256s", compute.ErrProviderUnavailable, resp.StatusCode, string(raw))
+		}
 		var op struct {
 			Status string `json:"status"`
 			Error  *struct {
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		if err := json.Unmarshal(raw, &op); err != nil {
-			return fmt.Errorf("%w: decode async operation: %v", compute.ErrProviderUnavailable, err)
-		}
+		parseErr := json.Unmarshal(raw, &op)
 		switch op.Status {
 		case "Succeeded":
 			return nil
@@ -204,11 +232,20 @@ func (c *Compute) waitAsync(ctx context.Context, header http.Header) error {
 				} `json:"properties"`
 			}
 			if json.Unmarshal(raw, &res) == nil && res.Properties != nil {
+				emptyBodies = 0 // resource-body polls still show progress
 				switch res.Properties.ProvisioningState {
 				case "Succeeded", "Deleting", "Deleted":
 					return nil
 				case "Failed", "Canceled":
 					return fmt.Errorf("%w: async operation %s", compute.ErrProviderUnavailable, res.Properties.ProvisioningState)
+				}
+			}
+			// Unusable body (empty / status-less JSON, e.g. 204 or {}):
+			// tolerated briefly, then fatal — never an infinite loop.
+			if parseErr != nil || (op.Status == "" && res.Properties == nil) {
+				emptyBodies++
+				if emptyBodies > 15 {
+					return fmt.Errorf("%w: async operation returned %d unusable bodies (last: %.256s) — aborting instead of looping", compute.ErrProviderUnavailable, emptyBodies, string(raw))
 				}
 			}
 		case "Failed", "Canceled":
@@ -224,6 +261,9 @@ func (c *Compute) waitAsync(ctx context.Context, header http.Header) error {
 		case <-ctx.Done():
 			return fmt.Errorf("%w: waiting for async operation: %v", compute.ErrProviderUnavailable, ctx.Err())
 		case <-time.After(interval):
+		}
+		if c.PollLog != nil {
+			fmt.Fprintf(c.PollLog, "	[poll] %s\n", op.Status)
 		}
 	}
 }
@@ -254,6 +294,13 @@ func (c *Compute) Provision(ctx context.Context, spec compute.VMSpec) (compute.V
 		tags[k] = v
 	}
 	nicName := spec.Name + "-nic"
+	// Throwaway per-session SSH public key (see package comment): the
+	// private side is discarded immediately — only this string is ever
+	// materialized.
+	keyData, err := throwawaySSHPublicKey()
+	if err != nil {
+		return compute.VMRef{}, fmt.Errorf("azure: throwaway ssh key: %w", err)
+	}
 	nicBody := map[string]any{
 		"location": c.Region,
 		"tags":     tags,
@@ -301,10 +348,19 @@ func (c *Compute) Provision(ctx context.Context, spec compute.VMSpec) (compute.V
 				"computerName":  computerName(spec.Name),
 				"adminUsername": "solti",
 				"linuxConfiguration": map[string]any{
-					// No password auth, NO SSH keys — port 22 never
-					// exists; the §7.2 payload is the only credential
-					// channel.
+					// No password auth. The throwaway public key below is
+					// NOT a credential channel — ARM requires one auth
+					// method per osProfile (proven live) and this is the
+					// least-privileged form: the private key never exists
+					// outside Provision's stack frame, and port 22 has no
+					// inbound route (no public IP, no NSG allow rule).
 					"disablePasswordAuthentication": true,
+					"ssh": map[string]any{
+						"publicKeys": []map[string]any{{
+							"path":    "/home/solti/.ssh/authorized_keys",
+							"keyData": keyData,
+						}},
+					},
 				},
 				"customData": base64.StdEncoding.EncodeToString(spec.UserData),
 			},
@@ -374,6 +430,26 @@ func imageReference(ref string) map[string]any {
 	// Unknown ref shape: pass through as URN-ish; ARM rejects invalid
 	// shapes loudly (fail-fast provisioning).
 	return map[string]any{"id": ref}
+}
+
+// throwawaySSHPublicKey returns a fresh ed25519 public key in OpenSSH
+// single-line format. The private half is discarded inside this call
+// (never returned, never stored) — ARM demands an auth method per Linux
+// osProfile and a never-solvable public key is the least-privileged
+// answer (see package comment).
+func throwawaySSHPublicKey() (string, error) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader) // pub FIRST — the 64-byte second return is the PRIVATE key
+	if err != nil {
+		return "", err
+	}
+	sshString := func(s string) []byte {
+		out := make([]byte, 4, 4+len(s))
+		binary.BigEndian.PutUint32(out, uint32(len(s)))
+		return append(out, s...)
+	}
+	blob := sshString("ssh-ed25519")
+	blob = append(blob, sshString(string(pub))...)
+	return "ssh-ed25519 " + base64.StdEncoding.EncodeToString(blob) + " solti-throwaway", nil
 }
 
 // computerName sanitizes an Azure computer name (≤15 chars, no dashes).
@@ -475,10 +551,12 @@ type orphanVM struct {
 }
 
 // ListOrphans implements ComputeProvider: managed VMs carrying ALL the
-// given tags — the reaper sweep input (§8). ARM's list filter supports
-// a single tag pair per call, so the managed tag filters server-side
-// and the rest re-filters client-side (defense in depth, same pattern
-// as the GCP provider), following nextLink pagination.
+// given tags — the reaper sweep input (§8). The RP-scoped
+// resource-group VM list REJECTS $filter (live-proven: HTTP 400 "The
+// request URL is not valid" — tag filtering is only available on the
+// subscription-wide /resources list), so the whole RG is listed and
+// re-filtered client-side (the RG is deployment-scoped anyway),
+// following nextLink pagination.
 func (c *Compute) ListOrphans(ctx context.Context, labels map[string]string) ([]compute.VMRef, error) {
 	full := map[string]string{LabelManaged: "true"}
 	for k, v := range labels {
@@ -486,8 +564,7 @@ func (c *Compute) ListOrphans(ctx context.Context, labels map[string]string) ([]
 	}
 	var refs []compute.VMRef
 	path := "/subscriptions/" + c.SubscriptionID + "/resourceGroups/" + c.ResourceGroup +
-		"/providers/Microsoft.Compute/virtualMachines?api-version=" + apiVersion +
-		"&$filter=" + urlQueryEscape("tagName eq '"+LabelManaged+"' and tagValue eq 'true'")
+		"/providers/Microsoft.Compute/virtualMachines?api-version=" + apiVersion
 	for {
 		status, raw, _, err := c.armReq(ctx, http.MethodGet, path, nil)
 		if err != nil {
@@ -560,8 +637,4 @@ func (c *Compute) ListZones(ctx context.Context, region string) ([]string, error
 		}
 	}
 	return zones, nil
-}
-
-func urlQueryEscape(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(url.QueryEscape(s), "+", "%20"), "%2B", "%2B")
 }

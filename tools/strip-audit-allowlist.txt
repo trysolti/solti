@@ -18,3 +18,5 @@ internal/provider/azure/auth.go	subscription	Azure ARM resource namespace (locat
 internal/provider/azure/compute.go	subscription	Azure ARM resource namespace (/subscriptions/{id}/... paths)
 internal/provider/azure/azure_test.go	subscription	Azure ARM resource namespace (test fixtures)
 internal/provider/factory_test.go	subscription	Azure ARM resource namespace (test fixture)
+internal/provider/azure/live_test.go	subscription	Azure ARM resource namespace (AZURE_SUBSCRIPTION_ID env, /subscriptions/{id}/ harness wiring)
+tools/live-e2e-azure.sh	subscription	Azure ARM resource namespace (az CLI calls; scarcity-azure-subscription-id secret ref)
