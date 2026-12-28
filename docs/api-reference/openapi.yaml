@@ -1,0 +1,1394 @@
+openapi: 3.1.0
+info:
+  title: Solti Scheduler API
+  version: 4.0.0
+  description: |
+    REST API for the Solti Scheduler: authentication, agent sessions, and
+    cron agent sessions (scheduled recurring agent runs with concurrency
+    policies, workspaces, runs and transcripts).
+
+    **Deployment model.** Solti is self-hosted and single-tenant: each
+    deployment serves exactly one organization. For local development the
+    API listens on `http://localhost:8080` by default; point the servers
+    list at your own deployment otherwise.
+
+    **Authentication.** All `/v1/*` resources accept either:
+
+    * a Bearer JWT access token (HS256) issued by `POST /v1/auth/login`,
+      `POST /v1/auth/refresh` or `POST /auth/cli/token`
+      (15-minute access / 30-day refresh lifetime), or
+    * an `sk_` API key, passed in the same header:
+      `Authorization: Bearer sk_...` (format `sk_` + 35 alphanumeric
+      characters; keys are scoped to an org, optionally to one project).
+
+    Two endpoints are JWT-only (an `sk_` key is rejected there):
+    `GET /v1/me/summary` and `POST /v1/auth/cli/approve`.
+
+    **CLI login (PKCE).** The CLI obtains tokens without ever handling a
+    user password:
+
+    1. `GET /auth/cli/start` with `code_challenge` (S256), `state` and a
+       `redirect_uri` that must be a loopback URL (`http://127.0.0.1:*`,
+       `http://localhost:*`, `http://[::1]:*`) or a `solti://` deep link.
+       The response carries the dashboard `approval_url`.
+    2. The authenticated user approves in the dashboard, which calls
+       `POST /v1/auth/cli/approve` (Bearer JWT) with the `state`; the
+       single-use authorization code (2-minute TTL) is appended to the
+       CLI's `redirect_uri` and returned as `redirect_to`.
+    3. The CLI exchanges `code` + `code_verifier` at `POST /auth/cli/token`
+       (no bearer auth; the code + PKCE verifier are the proof) and
+       receives the same token pair as login. The pending login request
+       expires after 10 minutes.
+
+    **Not documented here.** `POST /internal/*` endpoints (tunnel
+    dispatch, VM bootstrap/start/heartbeat/finish/logs/metrics) are the
+    worker plane, authenticated by one-time VM tokens rather than JWT or
+    API keys, and are excluded from this public spec. `GET /metrics` is a
+    Prometheus ops endpoint and is likewise excluded.
+  license:
+    name: Proprietary
+servers:
+  - url: http://localhost:8080
+    description: Local development
+  - url: https://solti.example.com
+    description: Your self-hosted deployment
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+    description: Liveness and readiness probes (no auth).
+  - name: Auth
+    description: Password login and refresh-token rotation.
+  - name: CLI Login (PKCE)
+    description: OAuth-style PKCE flow used by the `solti` CLI.
+  - name: Account
+    description: The authenticated user's org/project summary (JWT only).
+  - name: Agent Sessions
+    description: One-shot agent sessions; scheduler picks up `scheduled` sessions.
+  - name: Cron Agent Sessions
+    description: Recurring agent-session definitions with runs and transcripts.
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness probe
+      description: Always returns `200` when the API process is up.
+      security: []
+      responses:
+        '200':
+          description: API is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+              examples:
+                ok:
+                  value: { status: ok }
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Readiness probe
+      description: Pings Postgres with a 2-second timeout; reports readiness for traffic.
+      security: []
+      responses:
+        '200':
+          description: API and database are ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+              examples:
+                ready:
+                  value: { status: ready }
+        '503':
+          description: Database unreachable within the timeout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+              examples:
+                dbUnavailable:
+                  value: { status: db unavailable }
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Log in with email and password
+      description: |
+        Verifies the credentials (argon2id) and issues a fresh token pair.
+        Unknown email and wrong password return the same `401` response (no
+        account enumeration). Attempts are rate-limited per email; the
+        default limiter allows 10 failures per minute.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Token pair issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: Malformed JSON body, or empty `email`/`password`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many login attempts for this email.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Lookup or token issuance failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Exchange a refresh token for a fresh token pair
+      description: Verifies the refresh token and returns a new access/refresh pair. The presented refresh token should be discarded after use.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Token pair issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: Malformed JSON body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired refresh token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Token issuance failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/cli/start:
+    get:
+      tags: [CLI Login (PKCE)]
+      operationId: startCLILogin
+      summary: Register a CLI login attempt
+      description: |
+        First step of the CLI PKCE flow. Registers the `code_challenge`,
+        `state` and `redirect_uri` (pending entries expire after 10
+        minutes) and returns the dashboard page the user must open to
+        approve the login. The pending entry is consumed when approved.
+      security: []
+      parameters:
+        - name: code_challenge
+          in: query
+          required: true
+          description: PKCE S256 code challenge generated by the CLI.
+          schema: { type: string, minLength: 1 }
+        - name: state
+          in: query
+          required: true
+          description: Random state value generated by the CLI; echoed back on redirect.
+          schema: { type: string, minLength: 1 }
+        - name: redirect_uri
+          in: query
+          required: true
+          description: Loopback URL (`http://127.0.0.1:*`, `http://localhost:*`, `http://[::1]:*`) or `solti://` deep link.
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Login attempt registered; open the approval URL in a browser.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CLIStartResponse'
+        '400':
+          description: Missing parameters, or `redirect_uri` is not a loopback URL / `solti://` deep link.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Persisting the CLI login failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/auth/cli/approve:
+    post:
+      tags: [CLI Login (PKCE)]
+      operationId: approveCLILogin
+      summary: Approve a CLI login (dashboard)
+      description: |
+        Called by the dashboard while the user is authenticated with a
+        Bearer JWT (`sk_` keys are rejected). Consumes the pending CLI
+        login for `state`, mints a single-use authorization code (2-minute
+        TTL) bound to the stored code challenge, and returns the CLI's
+        `redirect_uri` with `code` and `state` query parameters appended.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CLIApproveRequest'
+      responses:
+        '200':
+          description: Code minted; redirect the CLI/user to `redirect_to`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CLIApproveResponse'
+        '400':
+          description: Missing `state`, or unknown/expired CLI login.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required (Bearer JWT).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Code minting or persistence failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/cli/token:
+    post:
+      tags: [CLI Login (PKCE)]
+      operationId: exchangeCLIToken
+      summary: Exchange authorization code and PKCE verifier for tokens
+      description: |
+        Final step of the CLI PKCE flow. No bearer auth: the single-use
+        code plus the PKCE code verifier are the proof. Verifies the
+        verifier against the stored S256 challenge and issues the token
+        pair.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CLITokenRequest'
+      responses:
+        '200':
+          description: Token pair issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          description: Malformed JSON body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Code unknown, expired, already used, or verifier mismatch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/me/summary:
+    get:
+      tags: [Account]
+      operationId: getMeSummary
+      summary: Get the caller's org/project summary
+      description: |
+        Returns the authenticated user (JWT only; `sk_` keys are rejected)
+        with every org they belong to and each org's projects, ordered by
+        creation. Drives the dashboard's 1-org/1-project redirect rule.
+      responses:
+        '200':
+          description: User summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+        '401':
+          description: Authentication required, or user no longer exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Summary query failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/orgs/{orgID}/projects/{projectID}/agent-sessions:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+    post:
+      tags: [Agent Sessions]
+      operationId: createAgentSession
+      summary: Create an agent session
+      description: |
+        Validates the session template, seals `env` values at rest
+        (AES-256-GCM) and inserts the session in state `scheduled`. The
+        scheduler picks it up and provisions a VM per the template.
+        `timeout_seconds` defaults to 3600 and must be within [60, 86400].
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionTemplate'
+      responses:
+        '201':
+          description: Session created in state `scheduled`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentSession'
+        '400':
+          description: Malformed JSON, missing `template.prompt`, or `timeout_seconds` outside [60, 86400].
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required, or invalid token/api key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Caller is not an org member, or the API key is not scoped to this org/project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Org or project not found (path refs accept UUIDs or slugs).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Sealing or insert failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Env sealing unavailable (`SOLTI_SECRETS_KEY` unset on the deployment).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      tags: [Agent Sessions]
+      operationId: listAgentSessions
+      summary: List agent sessions in a project
+      description: Returns the project's sessions, newest first. The result is capped at 100 sessions; no pagination parameters are supported.
+      responses:
+        '200':
+          description: Sessions (up to 100).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/sessionID'
+    get:
+      tags: [Agent Sessions]
+      operationId: getAgentSession
+      summary: Get an agent session
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Org/project not found, or no such session in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/events:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/sessionID'
+    get:
+      tags: [Agent Sessions]
+      operationId: listAgentSessionEvents
+      summary: List an agent session's events
+      description: |
+        Append-only transcript index for the session, ordered by event id.
+        Known kinds: `created`, `canceled`, `cron_spawned`, `cron_replaced`,
+        `cron_canceled`. No pagination parameters; all events are returned.
+      responses:
+        '200':
+          description: Events in order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SessionEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/sessionID'
+    post:
+      tags: [Agent Sessions]
+      operationId: cancelAgentSession
+      summary: Cancel an agent session
+      description: |
+        Transitions any non-terminal session to `canceled` and stamps
+        `finished_at`; the scheduler tears down any provisioned VM.
+        Terminal states (`completed`, `failed`, `canceled`, `tearing_down`)
+        cannot be canceled. Note that a `409` is also returned when the
+        session id does not exist in the project.
+      responses:
+        '200':
+          description: Session canceled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Session missing, or not cancelable in its current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+    post:
+      tags: [Cron Agent Sessions]
+      operationId: createCronAgentSession
+      summary: Create a cron agent session
+      description: |
+        Creates a recurring agent-session definition. The cron expression
+        must parse in `schedule_tz` (default `UTC`). `concurrency_policy`
+        defaults to `forbid`, `workspace_mode` to `ephemeral`;
+        `concurrency_policy=replace` requires `workspace_mode=persistent`.
+        When `webhook_url` is set (must be http/https), a webhook secret is
+        generated and returned **exactly once** in this response
+        (`webhook_secret`); it is stored sealed and never shown again.
+        Definition names are unique per project (`409` on duplicates).
+        The response's `next_run_at` is the first computed schedule time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CronSessionCreateRequest'
+      responses:
+        '201':
+          description: Definition created; includes `webhook_secret` once when a webhook URL was set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronSessionWithSecret'
+        '400':
+          description: Validation failure (missing name/schedule, unparseable cron expression, invalid policy/mode combination, missing `template.prompt`, timeout bounds, bad webhook URL, malformed JSON).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: A cron session with this name already exists in the project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Secret sealing unavailable (`SOLTI_SECRETS_KEY` unset).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      tags: [Cron Agent Sessions]
+      operationId: listCronAgentSessions
+      summary: List cron agent sessions in a project
+      description: Returns the project's definitions, newest first (max 100). Never includes `webhook_secret`.
+      responses:
+        '200':
+          description: Definitions (up to 100).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CronSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/cronID'
+    get:
+      tags: [Cron Agent Sessions]
+      operationId: getCronAgentSession
+      summary: Get a cron agent session
+      responses:
+        '200':
+          description: The definition (no `webhook_secret`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Org/project not found, or no such cron session in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Cron Agent Sessions]
+      operationId: updateCronAgentSession
+      summary: Update a cron agent session
+      description: |
+        Partial update: omitted fields are left unchanged. Schedule or
+        timezone changes recompute `next_run_at`; a new `template` is
+        re-sealed (and re-bounds `timeout_seconds`); the effective
+        policy/mode pair is re-validated (`replace` requires `persistent`).
+        Setting `webhook_url` on a definition that had none generates a new
+        webhook secret returned **once** as `webhook_secret` in the
+        response; setting `webhook_url` to `""` clears the URL and drops
+        the stored secret. `enabled=false` pauses scheduling without
+        deleting the definition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CronSessionUpdateRequest'
+      responses:
+        '200':
+          description: Updated definition (plus `webhook_secret` once when a new one was generated).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronSessionWithSecret'
+        '400':
+          description: Malformed JSON or validation failure (schedule, policies, webhook URL, timeout bounds).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Org/project not found, or no such cron session in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Secret sealing unavailable (only when a template or webhook secret must be sealed).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [Cron Agent Sessions]
+      operationId: deleteCronAgentSession
+      summary: Delete (disable) a cron agent session
+      description: |
+        Soft delete: sets `enabled=false` and cancels the definition's
+        active runs' linked sessions (`canceled_runs` counts them); the
+        scheduler completes VM teardown and run sync. The row itself is
+        kept.
+      responses:
+        '200':
+          description: Definition disabled and active runs canceled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronSessionDeleteResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Org/project not found, or no such cron session in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/trigger:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/cronID'
+    post:
+      tags: [Cron Agent Sessions]
+      operationId: triggerCronAgentSession
+      summary: Trigger a manual cron run
+      description: |
+        Spawns a run with `trigger=manual` immediately, honoring the
+        definition's concurrency policy against the live linked-session
+        state: `forbid` + active run returns `409`; `replace` + active run
+        cancels the previous session and spawns a fresh run; `allow`
+        always spawns. Disabled definitions still honor an explicit manual
+        trigger. The spawned agent session is returned in state
+        `scheduled`.
+      responses:
+        '202':
+          description: Run spawned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronTriggerResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Org/project not found, or no such cron session in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: A previous run is still active under `concurrency_policy=forbid`, or the active run could not be replaced.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Secret sealing unavailable (`SOLTI_SECRETS_KEY` unset).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/cronID'
+    get:
+      tags: [Cron Agent Sessions]
+      operationId: listCronAgentSessionRuns
+      summary: List a cron session's runs
+      description: Returns the definition's runs, newest first (max 100). Each run carries the live linked-session state (`agent_session_state`), which is the authoritative probe.
+      responses:
+        '200':
+          description: Runs (up to 100).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CronRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs/{runID}:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/cronID'
+      - $ref: '#/components/parameters/runID'
+    get:
+      tags: [Cron Agent Sessions]
+      operationId: getCronAgentSessionRun
+      summary: Get a cron run
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Cron session not found in this project, or no such run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs/{runID}/transcript:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/cronID'
+      - $ref: '#/components/parameters/runID'
+    get:
+      tags: [Cron Agent Sessions]
+      operationId: getCronAgentSessionRunTranscript
+      summary: Get a cron run's transcript
+      description: |
+        Responds with `302` and a `Location` header pointing at a presigned
+        GET URL for the run's `chat.jsonl` transcript in object storage.
+        The transcript lives outside the per-run workspace prefix, so
+        ephemeral workspace cleanup never deletes it. Requires a configured
+        storage provider and a resolvable project workspace location.
+        Clients should follow the redirect without an Authorization header.
+      responses:
+        '302':
+          description: Redirect to the presigned transcript URL.
+          headers:
+            Location:
+              description: Presigned object URL.
+              schema: { type: string, format: uri }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Cron run not found in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Workspace location lookup failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: No storage provider configured, workspace location unresolved, or presigning failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        HS256 JWT access token from `POST /v1/auth/login` or
+        `POST /auth/cli/token`. `sk_` API keys (`sk_` + 35 alphanumeric
+        characters) use the same `Authorization: Bearer` header and are
+        accepted on all `/v1` resources except `GET /v1/me/summary` and
+        `POST /v1/auth/cli/approve`, which require a user JWT.
+  parameters:
+    orgID:
+      name: orgID
+      in: path
+      required: true
+      description: Org UUID or slug.
+      schema: { type: string, minLength: 1 }
+    projectID:
+      name: projectID
+      in: path
+      required: true
+      description: Project UUID or slug (within the org).
+      schema: { type: string, minLength: 1 }
+    sessionID:
+      name: sessionID
+      in: path
+      required: true
+      description: Agent session UUID.
+      schema: { type: string, format: uuid }
+    cronID:
+      name: cronID
+      in: path
+      required: true
+      description: Cron agent session UUID.
+      schema: { type: string, format: uuid }
+    runID:
+      name: runID
+      in: path
+      required: true
+      description: Cron run UUID.
+      schema: { type: string, format: uuid }
+  responses:
+    Unauthorized:
+      description: Authentication required, or invalid token/api key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Caller is not an org member, or the API key is not scoped to this org/project.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Org or project not found (path refs accept UUIDs or slugs).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: Unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human-readable error message.
+      additionalProperties: false
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+      additionalProperties: false
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+      additionalProperties: false
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+      additionalProperties: false
+    CLIApproveRequest:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          description: The `state` value from `GET /auth/cli/start`.
+      additionalProperties: false
+    CLITokenRequest:
+      type: object
+      required: [code, code_verifier]
+      properties:
+        code:
+          type: string
+          description: Single-use authorization code from the approve redirect.
+        code_verifier:
+          type: string
+          description: PKCE verifier matching the registered S256 challenge.
+      additionalProperties: false
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, expires_at, token_type]
+      properties:
+        access_token:
+          type: string
+          description: HS256 JWT access token (15-minute TTL).
+        refresh_token:
+          type: string
+          description: Refresh token (30-day TTL).
+        expires_at:
+          type: string
+          format: date-time
+          description: Access-token expiry (RFC 3339, UTC).
+        token_type:
+          type: string
+          enum: [Bearer]
+      additionalProperties: false
+    CLIStartResponse:
+      type: object
+      required: [approval_url]
+      properties:
+        approval_url:
+          type: string
+          description: Dashboard path (relative to the dashboard origin) the user opens to approve the login, e.g. `/cli/approve?state=...`.
+      additionalProperties: false
+    CLIApproveResponse:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to:
+          type: string
+          description: The CLI's `redirect_uri` with `code` and `state` query parameters appended.
+      additionalProperties: false
+    SummaryUser:
+      type: object
+      required: [id, email, display_name]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          description: Empty string when unset in the database.
+        display_name:
+          type: string
+          description: Empty string when unset in the database.
+      additionalProperties: false
+    SummaryProject:
+      type: object
+      required: [id, slug, name]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+      additionalProperties: false
+    SummaryOrg:
+      type: object
+      required: [id, slug, name, role, projects]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        role:
+          type: string
+          description: Caller's org role (e.g. `org_admin`, `member`).
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/SummaryProject'
+      additionalProperties: false
+    Summary:
+      type: object
+      required: [user, orgs]
+      properties:
+        user:
+          $ref: '#/components/schemas/SummaryUser'
+        orgs:
+          type: array
+          description: Orgs ordered by creation.
+          items:
+            $ref: '#/components/schemas/SummaryOrg'
+      additionalProperties: false
+    TemplateVM:
+      type: object
+      description: Optional VM shape hint inside the session template.
+      properties:
+        family:
+          type: string
+          description: e.g. `e2-standard-2`.
+        gpu_type:
+          type: string
+        gpu_count:
+          type: integer
+      additionalProperties: false
+    SealedEnv:
+      type: object
+      description: Env values as stored; plaintext env is sealed at rest (AES-256-GCM) and only returned in this envelope.
+      required: [sealed, value]
+      properties:
+        sealed:
+          type: boolean
+          const: true
+        value:
+          type: string
+          description: Sealed box; only the server (with `SOLTI_SECRETS_KEY`) can open it.
+      additionalProperties: false
+    SessionTemplate:
+      type: object
+      description: Request template describing the agent session (§6.2). `timeout_seconds` defaults to 3600 and must be within [60, 86400].
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+        system_prompt:
+          type: string
+        model_provider:
+          type: string
+        model:
+          type: string
+        image:
+          type: string
+          description: Container image for the session.
+        vm:
+          $ref: '#/components/schemas/TemplateVM'
+        env:
+          type: object
+          description: Plaintext key/value environment; sealed at rest.
+          additionalProperties:
+            type: string
+        timeout_seconds:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          default: 3600
+      additionalProperties: false
+    StoredTemplate:
+      type: object
+      description: Template as stored/returned — all fields are always present, and `env` is replaced by the sealed envelope.
+      required: [prompt, system_prompt, model_provider, model, image, vm, env, timeout_seconds]
+      properties:
+        prompt:
+          type: string
+        system_prompt:
+          type: string
+        model_provider:
+          type: string
+        model:
+          type: string
+        image:
+          type: string
+        vm:
+          oneOf:
+            - $ref: '#/components/schemas/TemplateVM'
+            - type: 'null'
+        env:
+          $ref: '#/components/schemas/SealedEnv'
+        timeout_seconds:
+          type: integer
+      additionalProperties: false
+    SessionState:
+      type: string
+      description: Session lifecycle state; the scheduler owns transitions after creation.
+      enum: [scheduled, provisioning, running, idle, tearing_down, completed, failed, canceled]
+    AgentSession:
+      type: object
+      required: [id, project_id, state, template, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+        state:
+          $ref: '#/components/schemas/SessionState'
+        template:
+          $ref: '#/components/schemas/StoredTemplate'
+        vm:
+          description: Live VM lifecycle record written by the worker plane; shape is scheduler/worker-defined.
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        cost_estimate:
+          description: Optional cost estimate payload (worker-defined JSON).
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: 'null'
+        error:
+          type: string
+          description: Present when the session failed.
+        dispatched_at:
+          type: [string, 'null']
+          format: date-time
+        started_at:
+          type: [string, 'null']
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        idle_since:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+    SessionEvent:
+      type: object
+      required: [id, kind, at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Monotonic event id; events are ordered by it.
+        kind:
+          type: string
+          description: e.g. `created`, `canceled`, `cron_spawned`, `cron_replaced`, `cron_canceled`.
+        payload:
+          type: object
+          description: Kind-specific JSON payload; absent when the event carries none.
+          additionalProperties: true
+        at:
+          type: string
+          format: date-time
+      additionalProperties: false
+    CancelResponse:
+      type: object
+      required: [id, state]
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          const: canceled
+      additionalProperties: false
+    CronPolicy:
+      type: string
+      description: What happens when a run would start while another is active.
+      enum: [forbid, allow, replace]
+    WorkspaceMode:
+      type: string
+      description: Workspace lifecycle for runs; `replace` policy requires `persistent`.
+      enum: [ephemeral, persistent]
+    CronSession:
+      type: object
+      description: Cron agent-session definition. Never carries `webhook_secret`.
+      required: [id, project_id, name, schedule_cron, schedule_tz, template, concurrency_policy, workspace_mode, enabled, next_run_at, skipped_count, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+        name:
+          type: string
+          description: Unique per project.
+        schedule_cron:
+          type: string
+          description: Cron expression, parsed in `schedule_tz`.
+        schedule_tz:
+          type: string
+          description: IANA timezone for the schedule; defaults to `UTC` at creation.
+        template:
+          $ref: '#/components/schemas/StoredTemplate'
+        concurrency_policy:
+          $ref: '#/components/schemas/CronPolicy'
+        workspace_mode:
+          $ref: '#/components/schemas/WorkspaceMode'
+        webhook_url:
+          type: string
+          description: Optional http(s) completion webhook; absent when unset.
+        enabled:
+          type: boolean
+          description: Paused when `false` (scheduler skips; manual trigger still works).
+        next_run_at:
+          type: string
+          format: date-time
+        last_run_at:
+          type: [string, 'null']
+          format: date-time
+        skipped_count:
+          type: integer
+          description: Runs skipped by the concurrency policy.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+      additionalProperties: false
+    CronSessionWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/CronSession'
+        - type: object
+          properties:
+            webhook_secret:
+              type: string
+              description: Plaintext webhook signing secret, generated and returned exactly once (at creation, or when adding a webhook URL via PATCH). Stored sealed server-side; never returned again.
+          additionalProperties: false
+    CronSessionCreateRequest:
+      type: object
+      required: [name, schedule_cron, template]
+      properties:
+        name:
+          type: string
+          minLength: 1
+        schedule_cron:
+          type: string
+          minLength: 1
+        schedule_tz:
+          type: string
+          description: Defaults to `UTC` when omitted.
+        template:
+          $ref: '#/components/schemas/SessionTemplate'
+        concurrency_policy:
+          $ref: '#/components/schemas/CronPolicy'
+        workspace_mode:
+          $ref: '#/components/schemas/WorkspaceMode'
+        webhook_url:
+          type: string
+          description: Optional http(s) URL for completion webhooks; generates the one-time `webhook_secret`.
+      additionalProperties: false
+    CronSessionUpdateRequest:
+      type: object
+      description: 'PATCH body — every field is optional; omitted fields are unchanged. Setting "webhook_url" to the empty string clears the webhook.'
+      properties:
+        schedule_cron:
+          type: string
+        schedule_tz:
+          type: string
+        template:
+          $ref: '#/components/schemas/SessionTemplate'
+        concurrency_policy:
+          $ref: '#/components/schemas/CronPolicy'
+        workspace_mode:
+          $ref: '#/components/schemas/WorkspaceMode'
+        webhook_url:
+          type: string
+          description: New http(s) URL, or empty string to clear.
+        enabled:
+          type: boolean
+      additionalProperties: false
+    CronRun:
+      type: object
+      description: One execution of a cron definition; `agent_session_state` mirrors the linked session's live state.
+      required: [id, cron_session_id, trigger, state, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        cron_session_id:
+          type: string
+          format: uuid
+        agent_session_id:
+          type: string
+          format: uuid
+          description: Linked agent session; absent before linkage is back-filled.
+        trigger:
+          type: string
+          enum: [scheduled, manual]
+        state:
+          $ref: '#/components/schemas/SessionState'
+        agent_session_state:
+          type: string
+          description: Live state of the linked agent session; authoritative probe. Absent when there is no linked session yet.
+        started_at:
+          type: [string, 'null']
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+    CronTriggerResponse:
+      type: object
+      required: [run_id, agent_session_id, trigger, state]
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        agent_session_id:
+          type: string
+          format: uuid
+        trigger:
+          type: string
+          const: manual
+        state:
+          type: string
+          const: scheduled
+      additionalProperties: false
+    CronSessionDeleteResponse:
+      type: object
+      required: [id, enabled, canceled_runs]
+      properties:
+        id:
+          type: string
+          format: uuid
+        enabled:
+          type: boolean
+          const: false
+        canceled_runs:
+          type: integer
+          description: Number of active runs whose linked sessions were canceled.
+      additionalProperties: false

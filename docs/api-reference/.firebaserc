@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "solti-prod"
+  },
+  "targets": {
+    "solti-prod": {
+      "hosting": {
+        "api-docs": [
+          "solti-api-docs-v4"
+        ]
+      }
+    }
+  }
+}

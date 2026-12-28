@@ -1,0 +1,90 @@
+---
+title: "Cron agent sessions"
+description: "Timezone-aware schedules, concurrency policies, auto-dispatch on tunnel connect, transcripts, and signed webhooks."
+sidebar_position: 6
+---
+
+# Cron agent sessions
+
+A **cron agent session** = a UTC/timezone-aware cron expression + a session template (spec §9, decision B-5). At each scheduler tick where the schedule is due, the scheduler spawns a linked `agent_session` (template copied, labeled `cron_session_id` / `cron_run_id`).
+
+## Schedules
+
+Two fields define the schedule (spec §9.2):
+
+- `schedule_cron` — a 5-field cron expression,
+- `schedule_tz` — an IANA timezone, default `UTC`.
+
+`next_run_at` is recomputed after every tick, aligned to `schedule_tz` (DST-safe, library-parsed). The API validates that the expression parses in the given timezone.
+
+## Concurrency policies
+
+| `concurrency_policy` | Behavior when a previous run's session is still active (spec §9.1) |
+| --- | --- |
+| `forbid` (default) | Skip the tick, increment `skipped_count`, log `cron_skipped`; the schedule advances normally. |
+| `allow` | Always spawn. |
+| `replace` | Graceful-cancel the previous active run (teardown + sync), then spawn. |
+
+`replace` combined with `workspace_mode: ephemeral` is **rejected** by the API — replacing a run mid-turn with a fresh workspace has no defined semantics (spec §9.3).
+
+## Dispatch on tunnel connect
+
+The prompt is **auto-dispatched when the VM's tunnel connects** — not at spawn: the session must be live first (spec §9.1). While the turn runs, the standard 15-minute no-viewer [idle kill](./vm-lifecycle#4-idle-kill) is **suppressed**. On turn completion the API syncs `chat.jsonl` + the workspace volume and **immediately tears the VM down** (no lingering TTL).
+
+## Workspaces
+
+| `workspace_mode` | Behavior |
+| --- | --- |
+| `persistent` | One `workspace_volumes` row per cron session, reused across runs. |
+| `ephemeral` (default) | Fresh workspace per run; the volume is deleted after the post-run sync. |
+
+## Transcripts
+
+`chat.jsonl` is stored at `{workspace}/cron-runs/{runId}/chat.jsonl`; `session_events` rows give the indexed view for browsing. Live viewing during a run uses the standard viewer tunnel (spec §9.1). The transcript endpoint returns a `302` to a presigned URL (spec §9.3):
+
+```
+GET /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}/transcript
+```
+
+## Completion webhooks
+
+Configure `webhook_url` and Solti POSTs a JSON body on completion or failure (spec §9.1):
+
+```json
+{
+  "event": "completed",
+  "cronSessionId": "...",
+  "runId": "...",
+  "agentSessionId": "...",
+  "exitState": "completed",
+  "startedAt": "...",
+  "finishedAt": "...",
+  "durationS": 312,
+  "costEstimate": { "usd_per_hour": 0.042, "usd_total": 0.036, "source": "bundled" }
+}
+```
+
+The request carries `X-Solti-Signature: sha256=<hex>` — HMAC over the raw body, keyed by the per-cron-session `webhook_secret`. Delivery retries 3 times (1 s / 10 s / 60 s backoff), then abandons.
+
+## REST surface (spec §9.3)
+
+Under `/v1` with Bearer JWT or `sk_` key auth:
+
+```
+POST   /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions
+GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions
+GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}
+PATCH  /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}
+DELETE /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}   # disables; active runs torn down
+POST   /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/trigger   # manual run
+GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs
+GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}
+GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}/transcript
+```
+
+Deleting a cron session disables it and tears down active runs. The CLI wraps this surface — see [`solti cron`](../client-tools/cli#cron-agent-sessions).
+
+## Related
+
+- [Your first cron session](../getting-started/first-cron-session) — a hands-on walkthrough.
+- [Cost estimation](./cost-estimation) — per-run estimates aggregated on cron sessions.

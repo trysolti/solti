@@ -1,0 +1,24 @@
+/* Solti docs — custom styling on top of the classic theme. */
+
+:root {
+  --ifm-color-primary: #4f6df5;
+  --ifm-color-primary-dark: #3f5ce0;
+  --ifm-color-primary-darker: #3a55d3;
+  --ifm-color-primary-darkest: #3046ae;
+  --ifm-color-primary-light: #6b84f7;
+  --ifm-color-primary-lighter: #788ff8;
+  --ifm-color-primary-lightest: #97a9fa;
+  --ifm-code-font-size: 95%;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="dark"] {
+  --ifm-color-primary: #7d93f9;
+  --ifm-color-primary-dark: #6382f8;
+  --ifm-color-primary-darker: #5677f7;
+  --ifm-color-primary-darkest: #2e53f4;
+  --ifm-color-primary-light: #97a8fa;
+  --ifm-color-primary-lighter: #a4b3fb;
+  --ifm-color-primary-lightest: #c3cdfd;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+}

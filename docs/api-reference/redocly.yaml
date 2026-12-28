@@ -1,0 +1,8 @@
+# Redocly config for the Solti Scheduler API reference.
+# Recommended ruleset on; tolerate warnings (zero errors required for CI).
+extends:
+  - recommended
+rules:
+  # The mandated self-hosted placeholder server is intentionally an
+  # example.com URL (see info.description: single-tenant self-hosted).
+  no-server-example.com: off

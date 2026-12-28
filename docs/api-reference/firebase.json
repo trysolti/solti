@@ -1,0 +1,13 @@
+{
+  "hosting": [
+    {
+      "target": "api-docs",
+      "public": "api-reference-build",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ]
+    }
+  ]
+}

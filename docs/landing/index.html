@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Solti is a self-hostable scheduler for AI agent sessions: spot VMs in your own cloud account, tz-aware cron agent sessions, a live viewer over an outbound-only gateway, and per-session estimated cloud cost — Kubernetes Jobs + CronJobs for agent sessions, without the cluster."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Solti - Self-hostable scheduler for AI agent sessions</title>
+    <script>
+      /* Paint with the persisted/preferred theme before first frame (no flash);
+         mirrors the @scarcity/web theme contract (data-theme on :root). */
+      (function () {
+        var theme = "light";
+        try {
+          var saved = localStorage.getItem("solti.theme");
+          if (saved === "light" || saved === "dark") {
+            theme = saved;
+          } else if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+            theme = "dark";
+          }
+        } catch (e) {
+          /* storage unavailable — light default */
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

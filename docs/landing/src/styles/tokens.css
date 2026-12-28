@@ -1,0 +1,93 @@
+/*
+ * Design tokens — ported verbatim from the scarcity design language
+ * (@scarcity/web/src/design/tokens.css, LOCKED §12): one brand accent,
+ * semantic capacity ramp, radii 10–16px, light/dark chrome. Map/chart
+ * series tokens are omitted — this landing page has no charts or maps.
+ */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* surfaces */
+  --page: #f8f9fc;
+  --page-deep: #f1f2f6;
+  --card: #ffffff;
+  --card-raised: #ffffff;
+  --chip: #f4f5f9;
+
+  /* ink & text */
+  --ink: #0d0c22;
+  --text-2: #3a3a4a;
+  --text-3: #707080;
+
+  /* chrome */
+  --line: #e4e7ee;
+  --line-strong: #d3d7e2;
+
+  /* single brand accent */
+  --accent: #5b5bd6;
+  --accent-strong: #4646c6;
+  --accent-soft: #eeeefc;
+  --accent-on: #ffffff;
+
+  /* semantic capacity ramp (data hues; kept across themes) */
+  --cap-good: #0e9f6e;
+  --cap-warn: #d97706;
+  --cap-scarce: #e5484d;
+
+  /* status/semantic */
+  --ok: #0e9f6e;
+  --warn: #d97706;
+  --err: #e5484d;
+  --ok-soft: #e7f6f0;
+  --warn-soft: #fdf3e4;
+  --err-soft: #fdecec;
+
+  /* shadows: hover / floating only (§12.2) */
+  --shadow-hover: 0 8px 24px rgba(13, 12, 34, 0.08);
+  --shadow-float: 0 16px 40px rgba(13, 12, 34, 0.14);
+
+  /* radii 10–16px (§12.2) */
+  --r-sm: 10px;
+  --r-md: 12px;
+  --r-lg: 16px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* chrome darkens to the #14151A family; cards one step lighter (§12.2) */
+  --page: #0f1014;
+  --page-deep: #0b0c10;
+  --card: #14151a;
+  --card-raised: #1b1c22;
+  --chip: #1e1f26;
+
+  --ink: #f2f3f7;
+  --text-2: #b9bac5;
+  --text-3: #80828f;
+
+  --line: #2a2b33;
+  --line-strong: #3a3b45;
+
+  --accent: #7b7bf0;
+  --accent-strong: #9292f5;
+  --accent-soft: #1e1e30;
+  --accent-on: #0f1014;
+
+  /* data hues: kept, saturation/brightness raised one step (§12.2) */
+  --cap-good: #2dd88a;
+  --cap-warn: #fbbf24;
+  --cap-scarce: #ff6b6e;
+
+  --ok: #2dd88a;
+  --warn: #fbbf24;
+  --err: #ff6b6e;
+  --ok-soft: #12241c;
+  --warn-soft: #241c12;
+  --err-soft: #2a1618;
+
+  --shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
