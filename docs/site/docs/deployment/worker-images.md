@@ -58,3 +58,16 @@ cloud-init installs the agent runtime on first boot. Accepted trade-off: **slowe
 - **Regular use**: `baked`. One command, then `deployment.vm.image: baked`; cold starts drop to VM boot + tunnel connect.
 
 Both paths deliver the same user-data contract: `SOLTI_API_URL` + one-time `SOLTI_VM_TOKEN` → `soltivm-init` → bootstrap bundle → outbound tunnel ([VM lifecycle](../concepts/vm-lifecycle)).
+
+## The agent harness (W11)
+
+A Solti-owned **agent harness** (`solti-harness`, §7.5) runs on the worker VM and speaks the entire worker plane: the §7.2 bootstrap bundle, the §7.3 outbound callbacks + tunnel WSS (incl. the `solti:dispatch` cron auto-dispatch frame), `chat.jsonl` v2 writing + presigned uploads, and workspace sync. The harness runs the **user's session container as its child**: prompt via **stdin AND `SOLTI_PROMPT`**, stdout → live viewer + transcript.
+
+### Where the harness installs
+
+- **Baked images**: pass the harness release artifact to the baker — `--var solti_harness_url=<url>` (GCP template) preinstalls it at `/usr/local/bin/solti-harness` alongside `soltivm-init`.
+- **Stock images**: the §7.2 boot script (`internal/provider/userdata.Build` — the runtime truth rendered by cloud-init) **execs `/usr/local/bin/solti-harness` whenever it is present**; a stock deployment installs the binary via its own cloud-init/package hook (the same channel that installs the agent runtime). Without the binary the boot ends after the bare start callback (pre-W11 behavior).
+
+### Reference agent image
+
+[`deploy/agent-image/`](https://github.com/solti-oss/solti/tree/main/deploy/agent-image) ships the documented **default session image**: thin (pinned `pi` + `ENTRYPOINT ["pi"]`). It contains no Solti code — the container is an ordinary agent; the harness parses its stream JSON (tier-1 preset) with measured token usage, and any other image works as tier-0 generic stdio with estimated usage. See the [agent image README](https://github.com/solti-oss/solti/tree/main/deploy/agent-image) for the build and the contract ladder.

@@ -45,6 +45,12 @@ payload. Port 22 is never opened (§7.2); everything below is
 4. Store the bundle at `/run/solti/bootstrap-bundle.json` (0600).
 5. Fire the outbound `POST /internal/vm/start` callback with the
    bundle's session callback token (§7.3).
+6. **W11 agent harness handoff (§7.5)**: when the agent harness is
+   installed at `/usr/local/bin/solti-harness` (baked preinstall or a
+   stock cloud-init/package hook), the boot script **exec**s it — the
+   harness then owns the worker plane (tunnel WSS + callbacks,
+   chat.jsonl, workspace sync) and runs the session container. Without
+   the binary the boot ends at step 5 (pre-W11 behavior).
 
 ## Reference cloud-init document
 

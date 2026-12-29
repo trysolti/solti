@@ -1,0 +1,144 @@
+// The session container runner (§7.5): the harness runs the USER's
+// container via the docker CLI — `docker run -i --rm`, env from the
+// bundle incl. SOLTI_PROMPT, stdin = prompt, workspace volume mounted,
+// §6.3 entrypoint/args override applied.
+
+package harness
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os/exec"
+	"strings"
+)
+
+// WorkspaceMount is the in-container mount point of the VM workspace dir.
+const WorkspaceMount = "/workspace"
+
+// ContainerConfig describes one session container spawn.
+type ContainerConfig struct {
+	Name         string
+	Image        string
+	Entrypoint   []string // §6.3 override (may be empty → image default)
+	Args         []string // §6.3 CMD override
+	Env          []string // K=V list (incl. SOLTI_PROMPT)
+	WorkspaceDir string   // host dir mounted at WorkspaceMount
+	Workdir      string   // container working dir (WorkspaceMount)
+}
+
+// DockerArgs builds the `docker run` argv (the arg builder is unit
+// tested: entrypoint/args override, env, volume, name, image order).
+func DockerArgs(c ContainerConfig) []string {
+	args := []string{"run", "-i", "--rm", "--name", c.Name}
+	for _, e := range c.Env {
+		args = append(args, "-e", e)
+	}
+	if c.WorkspaceDir != "" {
+		args = append(args, "-v", c.WorkspaceDir+":"+WorkspaceMount, "-w", WorkspaceMount)
+	}
+	if len(c.Entrypoint) > 0 {
+		// Docker --entrypoint takes ONE value; the rest of the
+		// entrypoint array follows the image as leading argv.
+		args = append(args, "--entrypoint", c.Entrypoint[0])
+	}
+	args = append(args, c.Image)
+	if len(c.Entrypoint) > 1 {
+		args = append(args, c.Entrypoint[1:]...)
+	}
+	args = append(args, c.Args...)
+	return args
+}
+
+// Container is one running session container.
+type Container struct {
+	name   string
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stderr io.ReadCloser
+}
+
+// StartContainer launches the container; stdout is consumed line by
+// line via onLine (tunnel relay + parser), stderr is consumed for log
+// callbacks. The returned Container owns stdin for prompt/dispatch
+// writes.
+func StartContainer(ctx context.Context, cfg ContainerConfig, log *slog.Logger, onLine func(line string)) (*Container, error) {
+	if cfg.Image == "" {
+		return nil, fmt.Errorf("harness: session image is empty (template.image or the reference agent image)")
+	}
+	argv := DockerArgs(cfg)
+	cmd := exec.CommandContext(ctx, "docker", argv...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("harness: stdin pipe: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("harness: stdout pipe: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("harness: stderr pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("harness: docker run: %w", err)
+	}
+	c := &Container{name: cfg.Name, cmd: cmd, stdin: stdin, stderr: stderr}
+
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 0, 64*1024), 1<<20) // terminal buffers can be large
+		for sc.Scan() {
+			onLine(sc.Text())
+		}
+	}()
+	go func() {
+		sc := bufio.NewScanner(c.stderr)
+		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+		for sc.Scan() {
+			// stderr is diagnostics, not transcript: surfaced via the
+			// §7.3 logs callback (batched by the caller) and harness logs.
+			log.Debug("container stderr", "line", sc.Text())
+		}
+	}()
+	return c, nil
+}
+
+// Stdin returns the container stdin writer (prompt + dispatch writes).
+func (c *Container) Stdin() io.Writer { return c.stdin }
+
+// CloseStdin ends the prompt stream (print-mode agents read stdin to
+// EOF — pi -p / claude -p / codex exec).
+func (c *Container) CloseStdin() error { return c.stdin.Close() }
+
+// Wait blocks until the container exits.
+func (c *Container) Wait() error { return c.cmd.Wait() }
+
+// Kill force-stops the container (timeout path: killing the docker CLI
+// does not stop the container itself).
+func (c *Container) Kill(ctx context.Context) {
+	if c.name == "" {
+		return
+	}
+	stop := exec.CommandContext(ctx, "docker", "kill", c.name)
+	_, _ = stop.CombinedOutput()
+}
+
+// DockerLogin authenticates the pull (§3.4 short-lived creds,
+// best-effort: public images need no login).
+func DockerLogin(ctx context.Context, creds *RegistryPullCreds, log *slog.Logger) {
+	if creds == nil {
+		return
+	}
+	args := []string{"login", "-u", creds.Username, "--password-stdin"}
+	if creds.Registry != "" {
+		args = append(args, creds.Registry)
+	}
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdin = strings.NewReader(creds.Password)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		log.Warn("docker login failed (pull may still succeed for public images)", "err", err, "out", strings.TrimSpace(string(out)))
+	}
+}

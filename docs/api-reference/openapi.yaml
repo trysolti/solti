@@ -1104,7 +1104,19 @@ components:
           type: string
         image:
           type: string
-          description: Container image for the session.
+          description: Container image for the session. Defaults to the reference agent image (§7.5).
+        entrypoint:
+          type: array
+          description: Docker-style ENTRYPOINT override (§6.3, W11) — adapt the invocation, not the image. Every element must be a non-empty string.
+          items:
+            type: string
+            minLength: 1
+        args:
+          type: array
+          description: Docker-style CMD appended after `entrypoint` (§6.3, W11). Every element must be a non-empty string.
+          items:
+            type: string
+            minLength: 1
         vm:
           $ref: '#/components/schemas/TemplateVM'
         env:
@@ -1121,7 +1133,7 @@ components:
     StoredTemplate:
       type: object
       description: Template as stored/returned — all fields are always present, and `env` is replaced by the sealed envelope.
-      required: [prompt, system_prompt, model_provider, model, image, vm, env, timeout_seconds]
+      required: [prompt, system_prompt, model_provider, model, image, entrypoint, args, vm, env, timeout_seconds]
       properties:
         prompt:
           type: string
@@ -1133,6 +1145,16 @@ components:
           type: string
         image:
           type: string
+        entrypoint:
+          type: array
+          description: Docker-style ENTRYPOINT override (§6.3, W11); empty when unset.
+          items:
+            type: string
+        args:
+          type: array
+          description: Docker-style CMD override (§6.3, W11); empty when unset.
+          items:
+            type: string
         vm:
           oneOf:
             - $ref: '#/components/schemas/TemplateVM'

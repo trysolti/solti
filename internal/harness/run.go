@@ -1,0 +1,488 @@
+// The W11 harness run loop (§7.5): bundle → §7.3 start callback →
+// tunnel WSS → session container (prompt via stdin AND SOLTI_PROMPT,
+// stdout → live viewer + chat.jsonl v2) → heartbeat/logs callbacks →
+// solti:dispatch handling → finish callback + workspace/chat.jsonl
+// sync → exit.
+
+package harness
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// tunables (test seams / documented defaults).
+const (
+	// HeartbeatInterval feeds §7.3 liveness + §8 idle-kill viewer mirrors.
+	HeartbeatInterval = 20 * time.Second
+	// TranscriptSyncInterval bounds mid-run chat.jsonl lag (v3 contract:
+	// periodic sync while running).
+	TranscriptSyncInterval = 30 * time.Second
+	// DispatchWait bounds how long a cron-linked session waits for the
+	// §9.1 solti:dispatch frame before spawning (the gateway delivers it
+	// on worker attach; boot races get this grace window).
+	DispatchWait = 90 * time.Second
+	// LogFlushInterval batches stderr/log callback lines.
+	LogFlushInterval = 2 * time.Second
+)
+
+// transcriptFileName is the local chat.jsonl name inside the workspace.
+const transcriptFileName = "chat.jsonl"
+
+// Options configures one harness run.
+type Options struct {
+	BundlePath string // default /run/solti/bootstrap-bundle.json
+	APIURL     string // SOLTI_API_URL (§7.2 payload; callbacks + artifact presigns)
+	Workspace  string // local workspace dir mounted into the container
+	// TunnelURLOverride replaces bundle.tunnel.ws_url (tests).
+	TunnelURLOverride string
+	// ContainerName seeds the docker --name (default solti-<session>).
+	ContainerName string
+	// SessionID identifies the room/tunnel subject when the caller
+	// already knows it (tests); otherwise the container name seeds it.
+	SessionID string
+	// Log receives structured harness events.
+	Log *slog.Logger
+}
+
+// Run executes one full harness lifecycle. It returns the session exit
+// state ("completed"/"failed"); the process exit code mirrors it.
+func Run(ctx context.Context, opts Options) (string, error) {
+	log := opts.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	bundlePath := opts.BundlePath
+	if bundlePath == "" {
+		bundlePath = BundlePath
+	}
+	workspace := opts.Workspace
+	if workspace == "" {
+		workspace = "/run/solti/workspace"
+	}
+
+	bundle, err := LoadBundle(bundlePath)
+	if err != nil {
+		return "failed", err
+	}
+	spec, err := bundle.SessionSpec()
+	if err != nil {
+		return "failed", err
+	}
+	if opts.APIURL == "" {
+		opts.APIURL = os.Getenv("SOLTI_API_URL")
+	}
+	if opts.APIURL == "" {
+		return "failed", fmt.Errorf("harness: SOLTI_API_URL is required (§7.2 payload) for /internal/vm callbacks")
+	}
+	cb := NewCallbacks(opts.APIURL, bundle.CallbackToken, log)
+	arts := NewArtifacts(cb, bundle.ArtifactsPrefix)
+
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		return "failed", fmt.Errorf("harness: workspace dir: %w", err)
+	}
+
+	// §7.1: booting → running (viewers unknown at boot; the gateway
+	// corrects via control frames and the heartbeat mirrors it).
+	if err := cb.Start(ctx, 0); err != nil {
+		log.Warn("vm/start callback failed", "err", err)
+	}
+
+	sessionID := opts.SessionID
+	if sessionID == "" {
+		sessionID = opts.ContainerName
+	}
+
+	// Tunnel (non-fatal: callbacks alone keep the worker plane alive).
+	var tunnel *Tunnel
+	if bundle.Tunnel.JoinToken != "" {
+		url := bundle.Tunnel.WSURL
+		if opts.TunnelURLOverride != "" {
+			url = opts.TunnelURLOverride
+		}
+		if url == "" && opts.APIURL != "" {
+			url = TunnelURL(opts.APIURL)
+		}
+		if url != "" {
+			tunnel = DialTunnel(ctx, url, bundle.Tunnel.JoinToken, log)
+		}
+	}
+
+	// Restore the prior workspace (§7.1 volume persistence).
+	if bundle.WorkspaceGet != "" {
+		if data, err := GetObject(ctx, bundle.WorkspaceGet); err != nil {
+			log.Warn("workspace restore failed", "err", err)
+		} else if len(data) > 0 {
+			if err := workspaceUntar(workspace, data); err != nil {
+				log.Warn("workspace restore extract failed", "err", err)
+			} else {
+				log.Info("workspace restored", "bytes", len(data))
+			}
+		}
+	}
+
+	// chat.jsonl v2 (single writer).
+	tf, err := os.Create(filepath.Join(workspace, transcriptFileName))
+	if err != nil {
+		return "failed", fmt.Errorf("harness: transcript open: %w", err)
+	}
+	defer tf.Close()
+	tr := NewTranscript(tf)
+
+	// Preset + invocation (§6.3 override wins; presets need 0 config).
+	preset := DetectPreset(spec.Image, spec.Entrypoint)
+	invocation := BuildInvocation(preset, spec)
+
+	// Prompt: bundle prompt, or the §9.1 dispatch for cron-linked
+	// sessions (the bundle strips the prompt at spawn; §9.1).
+	prompt := spec.Prompt
+	if prompt == "" && spec.CronLinked {
+		prompt = waitDispatchPrompt(ctx, tunnel, DispatchWait)
+		if prompt == "" {
+			const reason = "cron dispatch never arrived"
+			log.Warn(reason)
+			_ = cb.Finish(context.Background(), "failed", reason)
+			return "failed", fmt.Errorf("harness: %s", reason)
+		}
+	}
+	if prompt == "" {
+		const reason = "session has no prompt (template.prompt empty and no dispatch)"
+		_ = cb.Finish(context.Background(), "failed", reason)
+		return "failed", fmt.Errorf("harness: %s", reason)
+	}
+
+	// seq 1: the user line.
+	if _, err := tr.Append("user", []Block{TextBlock(prompt)}, nil); err != nil {
+		log.Warn("transcript append failed", "err", err)
+	}
+
+	// Spawn the session container.
+	name := opts.ContainerName
+	if name == "" {
+		name = "solti-" + shortID(sessionID)
+	}
+	cfg := ContainerConfig{
+		Name:         name,
+		Image:        spec.Image,
+		Entrypoint:   invocation.Entrypoint,
+		Args:         invocation.Args,
+		Env:          containerEnv(spec, prompt),
+		WorkspaceDir: workspace,
+	}
+	DockerLogin(ctx, bundle.Registry(), log)
+	log.Info("starting session container", "image", cfg.Image, "preset", preset, "print_mode", invocation.PrintMode)
+
+	// Parse stdout → transcript + relay raw lines to live viewers.
+	var pendingMu sync.Mutex // guards parser event handling + uploads
+	parser := NewParser(preset, prompt)
+	type flusher func(events []AgentEvent)
+	flush := func(events []AgentEvent) {
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		applyEvents(ctx, tr, arts, log, events)
+	}
+	onLine := func(line string) {
+		tunnelSend(tunnel, line)
+		flush(parser.Feed(line))
+	}
+
+	container, spawnErr := StartContainer(ctx, cfg, log, onLine)
+	exitState, exitErr := "completed", ""
+	if spawnErr != nil {
+		exitState, exitErr = "failed", spawnErr.Error()
+		log.Error("container spawn failed", "err", spawnErr)
+	} else {
+		// Prompt delivery: stdin AND env (§7.5).
+		if _, err := fmt.Fprintf(container.Stdin(), "%s\n", prompt); err != nil {
+			log.Warn("stdin prompt write failed", "err", err)
+		}
+		if invocation.PrintMode {
+			if err := container.CloseStdin(); err != nil {
+				log.Warn("stdin close failed", "err", err)
+			}
+		}
+		// Background pumps: heartbeats, transcript sync, log batching,
+		// tunnel event loop (dispatch → stdin or queued).
+		hbCtx, hbCancel := context.WithCancel(ctx)
+		var turnRunning atomic.Bool
+		turnRunning.Store(true)
+		var wg sync.WaitGroup
+		logs := newLogBatcher(cb, log)
+		wg.Add(3)
+		go pumpHeartbeats(hbCtx, cb, tunnel, &turnRunning, log, &wg)
+		go pumpTranscriptSync(hbCtx, cb, tf, bundle.ChatLogPut, log, &wg)
+		go pumpLogs(hbCtx, logs, LogFlushInterval, &wg)
+		go pumpTunnelEvents(hbCtx, tunnel, container, tr, logs)
+
+		waitErr := container.Wait()
+		turnRunning.Store(false)
+		hbCancel()
+		wg.Wait()
+		logs.Flush()
+		flush(parser.Finalize())
+
+		switch {
+		case waitErr != nil:
+			exitState, exitErr = "failed", "container exit: "+waitErr.Error()
+		case ctx.Err() != nil:
+			container.Kill(context.Background())
+			exitState, exitErr = "failed", "session timeout"
+		}
+	}
+
+	// Final transcript line cap + sync (§7.1: terminal states trigger
+	// workspace sync — chat.jsonl + volume — before the row closes).
+	finishErr := cb.Finish(context.Background(), exitState, exitErr)
+	if finishErr != nil {
+		log.Warn("vm/finish callback failed", "err", finishErr)
+	}
+	syncWorkspace(ctx, cb, bundle, tf, workspace, log)
+	if tunnel != nil {
+		tunnel.Close()
+	}
+	if exitErr != "" {
+		return exitState, fmt.Errorf("harness: %s", exitErr)
+	}
+	return exitState, nil
+}
+
+// applyEvents turns parser events into transcript lines (images first
+// uploaded via the §7.5 artifact channel).
+func applyEvents(ctx context.Context, tr *Transcript, arts *Artifacts, log *slog.Logger, events []AgentEvent) {
+	for _, ev := range events {
+		switch ev.Kind {
+		case "delta", "tool":
+			// Live visibility rides the raw stdout relay; deltas/tool
+			// events are ephemeral (§7.5: tool executions are never
+			// persisted to chat.jsonl).
+		case "message_end":
+			blocks := make([]Block, 0, len(ev.Blocks))
+			for _, pb := range ev.Blocks {
+				if len(pb.Data) == 0 {
+					blocks = append(blocks, pb.Block)
+					continue
+				}
+				name := pb.Block.Name
+				if name == "" {
+					name = "image" + extForMime(pb.Block.Mime)
+				}
+				ref, err := arts.Upload(ctx, name, pb.Block.Mime, pb.Data)
+				if err != nil {
+					log.Warn("artifact upload failed; substituting text placeholder", "err", err)
+					blocks = append(blocks, TextBlock("[image omitted: upload failed]"))
+					continue
+				}
+				pb.Block.Ref = ref
+				blocks = append(blocks, pb.Block)
+			}
+			if len(blocks) == 0 {
+				continue
+			}
+			if _, err := tr.Append(ev.Role, blocks, ev.Usage); err != nil {
+				log.Warn("transcript append failed", "err", err)
+			}
+		case "turn_end":
+			// Turn boundary: heartbeat mirrors turn_running=false on its
+			// next tick; W12 budget enforcement hooks in here.
+		}
+	}
+}
+
+// waitDispatchPrompt blocks for the §9.1 dispatch frame (cron-linked
+// sessions) up to wait.
+func waitDispatchPrompt(ctx context.Context, tunnel *Tunnel, wait time.Duration) string {
+	if tunnel == nil {
+		return ""
+	}
+	deadline := time.After(wait)
+	for {
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-deadline:
+			return ""
+		case ev, ok := <-tunnel.Events():
+			if !ok {
+				return ""
+			}
+			if ev.Kind == "dispatch" && ev.Prompt != "" {
+				return ev.Prompt
+			}
+		}
+	}
+}
+
+// containerEnv assembles the container env: template env + SOLTI_PROMPT.
+func containerEnv(spec SessionSpec, prompt string) []string {
+	env := make([]string, 0, len(spec.Env)+1)
+	for k, v := range spec.Env {
+		if k == "" || strings.ContainsAny(k, " \t=") {
+			continue // never inject a malformed env key
+		}
+		env = append(env, k+"="+v)
+	}
+	env = append(env, "SOLTI_PROMPT="+prompt)
+	return env
+}
+
+// tunnelSend relays one raw stdout line to live viewers.
+func tunnelSend(t *Tunnel, line string) {
+	if t == nil {
+		return
+	}
+	t.SendText([]byte(line))
+}
+
+// pumpHeartbeats mirrors tunnel viewer presence + turn state (§7.3 →
+// §8 idle-kill) every HeartbeatInterval until ctx is done.
+func pumpHeartbeats(ctx context.Context, cb *Callbacks, tunnel *Tunnel, turnRunning *atomic.Bool, log *slog.Logger, wg *sync.WaitGroup) {
+	defer wg.Done()
+	ticker := time.NewTicker(HeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		viewers := 0
+		if tunnel != nil {
+			viewers = int(tunnel.Viewers())
+		}
+		if err := cb.Heartbeat(ctx, viewers, turnRunning.Load()); err != nil {
+			log.Debug("heartbeat failed", "err", err)
+		}
+	}
+}
+
+// pumpTranscriptSync uploads chat.jsonl periodically mid-run (§7.1
+// durability: volume reads may lag ≤ sync window while running).
+func pumpTranscriptSync(ctx context.Context, cb *Callbacks, tf *os.File, chatLogPut string, log *slog.Logger, wg *sync.WaitGroup) {
+	defer wg.Done()
+	if chatLogPut == "" {
+		return
+	}
+	ticker := time.NewTicker(TranscriptSyncInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			syncTranscript(ctx, cb, tf, chatLogPut, log)
+		}
+	}
+}
+
+// pumpLogs flushes batched stderr/log lines on interval.
+func pumpLogs(ctx context.Context, logs *logBatcher, interval time.Duration, wg *sync.WaitGroup) {
+	defer wg.Done()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			logs.Flush()
+			return
+		case <-ticker.C:
+			logs.Flush()
+		}
+	}
+}
+
+// pumpTunnelEvents consumes inbound tunnel frames: viewer payloads →
+// container stdin (tier-0 chat), solti:dispatch → stdin when open or a
+// transcript user line when the run is print-mode (stdin closed).
+func pumpTunnelEvents(ctx context.Context, tunnel *Tunnel, c *Container, tr *Transcript, logs *logBatcher) {
+	if tunnel == nil {
+		return
+	}
+	for {
+		var ev TunnelEvent
+		var ok bool
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok = <-tunnel.Events():
+		}
+		if !ok {
+			return
+		}
+		switch ev.Kind {
+		case "dispatch":
+			if c == nil {
+				continue
+			}
+			_, _ = fmt.Fprintf(c.Stdin(), "%s\n", ev.Prompt)
+			logs.Add("solti:dispatch prompt written to container stdin (run " + ev.RunID + ")")
+			if _, err := tr.Append("user", []Block{TextBlock(ev.Prompt)}, nil); err != nil {
+				logs.Add("dispatch transcript append failed: " + err.Error())
+			}
+		case "payload":
+			if c == nil {
+				continue
+			}
+			_, _ = c.Stdin().Write(ev.Payload)
+		}
+	}
+}
+
+// syncWorkspace does the terminal §7.1 sync: final chat.jsonl PUT +
+// workspace.tgz PUT (best-effort; failures are logged, not fatal — the
+// session row is already tearing_down).
+func syncWorkspace(ctx context.Context, cb *Callbacks, b *Bundle, tf *os.File, workspace string, log *slog.Logger) {
+	if tf != nil && b.ChatLogPut != "" {
+		syncTranscript(ctx, cb, tf, b.ChatLogPut, log)
+	}
+	if b.WorkspacePut == "" {
+		return
+	}
+	data, err := workspaceTar(workspace)
+	if err != nil {
+		log.Warn("workspace tar failed", "err", err)
+		return
+	}
+	if err := cb.PutObject(ctx, b.WorkspacePut, data, "application/gzip"); err != nil {
+		log.Warn("workspace sync failed", "err", err)
+		return
+	}
+	log.Info("workspace synced", "bytes", len(data))
+}
+
+// syncTranscript PUTs the current chat.jsonl bytes.
+func syncTranscript(ctx context.Context, cb *Callbacks, tf *os.File, chatLogPut string, log *slog.Logger) {
+	if chatLogPut == "" || tf == nil {
+		return
+	}
+	if _, err := tf.Seek(0, io.SeekStart); err != nil {
+		log.Warn("transcript seek failed", "err", err)
+		return
+	}
+	data, err := io.ReadAll(tf)
+	if err != nil {
+		log.Warn("transcript read failed", "err", err)
+		return
+	}
+	if len(data) == 0 {
+		return
+	}
+	if err := cb.PutObject(ctx, chatLogPut, data, "application/jsonl"); err != nil {
+		log.Warn("chat.jsonl sync failed", "err", err)
+	}
+}
+
+// shortID truncates a session id for the container name.
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}

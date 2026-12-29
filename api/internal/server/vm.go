@@ -20,6 +20,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/solti-oss/solti/api/internal/auth"
@@ -48,11 +50,16 @@ type BootstrapBundle struct {
 	WorkspaceGet string          `json:"workspace_get_url,omitempty"`
 	// ChatLogPut is the presigned chat.jsonl PUT (§7.1 transcript sync:
 	// cron runs upload at cron-runs/{runId}/chat.jsonl, §9.1).
-	ChatLogPut    string          `json:"chat_log_put_url,omitempty"`
-	RegistryCreds json.RawMessage `json:"registry_pull_creds,omitempty"`
-	Tunnel        json.RawMessage `json:"tunnel,omitempty"` // join token (+wss url when configured)
-	CallbackToken string          `json:"callback_token"`   // §7.3 outbound callbacks
-	CostEstimate  json.RawMessage `json:"cost_estimate,omitempty"`
+	ChatLogPut string `json:"chat_log_put_url,omitempty"`
+	// ArtifactsPrefix is the W11 artifact object-key prefix (§7.5:
+	// images/files are stored as objects, never inline base64). The
+	// harness mints per-artifact PUT URLs via POST /internal/vm/artifact
+	// (callback token); the prefix lets it render stable object refs.
+	ArtifactsPrefix string          `json:"artifacts_prefix,omitempty"`
+	RegistryCreds   json.RawMessage `json:"registry_pull_creds,omitempty"`
+	Tunnel          json.RawMessage `json:"tunnel,omitempty"` // join token (+wss url when configured)
+	CallbackToken   string          `json:"callback_token"`   // §7.3 outbound callbacks
+	CostEstimate    json.RawMessage `json:"cost_estimate,omitempty"`
 }
 
 // vmSessionRow is the agent_sessions projection the bootstrap needs.
@@ -198,18 +205,7 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundl
 
 	ctx := r.Context()
 	if s.Storage != nil {
-		var loc locationJSON
-		// Prefer the project's resolved storage location (projects.storage).
-		var raw json.RawMessage
-		if err := s.pool.QueryRow(ctx, `SELECT storage FROM projects WHERE id = (SELECT project_id FROM agent_sessions WHERE id = $1)`, sess.ID).Scan(&raw); err == nil && len(raw) > 0 {
-			_ = json.Unmarshal(raw, &loc)
-		}
-		if loc.Bucket == "" {
-			if l, err := s.Storage.EnsureWorkspace(ctx, sess.ID); err == nil {
-				loc = locationJSON{Bucket: l.Bucket, Prefix: l.Prefix}
-			}
-		}
-		if loc.Bucket != "" {
+		if loc, ok := s.sessionWorkspaceLocation(ctx, sess.ID); ok {
 			key := loc.Prefix + "/" + sess.ID + "/workspace.tgz"
 			stLoc := storage.Location{Bucket: loc.Bucket, Prefix: loc.Prefix}
 			if put, err := s.Storage.PresignPut(ctx, stLoc, key, workspacePresignTTL); err == nil {
@@ -221,6 +217,10 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundl
 			if put, err := s.Storage.PresignPut(ctx, stLoc, loc.Prefix+"/"+transcriptKey, workspacePresignTTL); err == nil {
 				bundle.ChatLogPut = put
 			}
+			// W11 artifact channel (§7.5): presigned per-artifact PUTs are
+			// minted on demand by POST /internal/vm/artifact; the bundle
+			// carries the prefix so refs are stable.
+			bundle.ArtifactsPrefix = loc.Prefix + "/" + sess.ID + "/artifacts"
 		}
 	}
 	if s.Registry != nil {
@@ -234,6 +234,27 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundl
 		}
 	}
 	return bundle
+}
+
+// sessionWorkspaceLocation resolves the workspace location for one
+// agent session (its project's workspace root, §3.3): the stored
+// projects.storage location when set, else EnsureWorkspace. ok=false
+// when storage presigning is unavailable; the bundle then omits the
+// presigned URL fields.
+func (s *Server) sessionWorkspaceLocation(ctx contextT, sessionID string) (locationJSON, bool) {
+	var projectID string
+	if err := s.pool.QueryRow(ctx, `SELECT project_id FROM agent_sessions WHERE id = $1`, sessionID).Scan(&projectID); err != nil {
+		return locationJSON{}, false
+	}
+	raw, err := s.workspaceLocation(ctx, projectID)
+	if err != nil || len(raw) == 0 {
+		return locationJSON{}, false
+	}
+	var loc locationJSON
+	if err := json.Unmarshal(raw, &loc); err != nil || loc.Bucket == "" {
+		return locationJSON{}, false
+	}
+	return loc, true
 }
 
 // locationJSON mirrors a stored projects.storage location.
@@ -422,4 +443,97 @@ func (s *Server) handleVMMetrics(w http.ResponseWriter, r *http.Request) {
 	s.appendEvent(r.Context(), sessionID, "vm_metrics", body.Payload)
 	s.Metrics.VMCallbacks.WithLabelValues("metrics", "ok").Inc()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// --- W11 artifact presign channel (§7.5) ---
+
+// vmArtifactRequest asks for one presigned artifact PUT (§7.5: images and
+// files captured by the session are uploaded mid-run as objects, never
+// inline base64 in chat.jsonl).
+type vmArtifactRequest struct {
+	Name string `json:"name"`
+	Mime string `json:"mime,omitempty"`
+}
+
+// handleVMArtifact mints one presigned artifact PUT under the session's
+// artifacts prefix. Auth = §7.3 callback token. Artifacts are additive:
+// when storage presigning is unavailable the endpoint reports 503 and
+// the harness degrades to a text placeholder block.
+func (s *Server) handleVMArtifact(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := s.callbackAuth(r)
+	if !ok {
+		s.Metrics.VMCallbacks.WithLabelValues("artifact", "rejected").Inc()
+		writeJSON(w, http.StatusUnauthorized, errJSON("invalid callback token"))
+		return
+	}
+	var body vmArtifactRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON("invalid json body"))
+		return
+	}
+	name, err := artifactObjectName(body.Name, body.Mime)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
+		return
+	}
+	if s.Storage == nil {
+		s.Metrics.VMCallbacks.WithLabelValues("artifact", "rejected").Inc()
+		writeJSON(w, http.StatusServiceUnavailable, errJSON("artifact upload unavailable (no storage provider)"))
+		return
+	}
+	loc, ok := s.sessionWorkspaceLocation(r.Context(), sessionID)
+	if !ok {
+		s.Metrics.VMCallbacks.WithLabelValues("artifact", "rejected").Inc()
+		writeJSON(w, http.StatusServiceUnavailable, errJSON("artifact upload unavailable (no workspace location)"))
+		return
+	}
+	key := loc.Prefix + "/" + sessionID + "/artifacts/" + name
+	put, err := s.Storage.PresignPut(r.Context(), storage.Location{Bucket: loc.Bucket, Prefix: loc.Prefix}, key, workspacePresignTTL)
+	if err != nil {
+		s.Metrics.VMCallbacks.WithLabelValues("artifact", "rejected").Inc()
+		writeJSON(w, http.StatusInternalServerError, errJSON("artifact presign failed"))
+		return
+	}
+	s.Metrics.VMCallbacks.WithLabelValues("artifact", "ok").Inc()
+	writeJSON(w, http.StatusOK, map[string]string{"put_url": put, "ref": key})
+}
+
+// artifactObjectName derives a safe object name from the requested
+// artifact name (+ extension from the mime when missing): the base name
+// only (no separators/traversal), non-empty, bounded.
+func artifactObjectName(name, mime string) (string, error) {
+	name = strings.TrimSpace(path.Base(strings.TrimSpace(name)))
+	if name == "" || name == "." || name == "/" {
+		return "", errors.New("artifact name is required")
+	}
+	if len(name) > 200 {
+		return "", errors.New("artifact name too long")
+	}
+	if mime != "" && !strings.Contains(name, ".") {
+		if ext, ok := mimeExtension(mime); ok {
+			name += ext
+		}
+	}
+	return name, nil
+}
+
+// mimeExtension maps the mime types the harness captures to file extensions.
+func mimeExtension(mime string) (string, bool) {
+	if base, _, ok := strings.Cut(mime, ";"); ok {
+		mime = strings.TrimSpace(base)
+	}
+	switch strings.ToLower(mime) {
+	case "image/png":
+		return ".png", true
+	case "image/jpeg", "image/jpg":
+		return ".jpg", true
+	case "image/gif":
+		return ".gif", true
+	case "image/webp":
+		return ".webp", true
+	case "image/svg+xml":
+		return ".svg", true
+	default:
+		return "", false
+	}
 }

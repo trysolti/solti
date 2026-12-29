@@ -67,6 +67,22 @@ func bootScript(p Payload) string {
 	return fmt.Sprintf(bootScriptTemplate, p.APIURL, p.VMToken, p.RegionHint)
 }
 
+// harnessExecHook is appended to every boot script (W11, §7.5): when
+// the agent harness is installed (baked image preinstall OR a stock
+// cloud-init package hook placing it at /usr/local/bin/solti-harness),
+// it takes over the worker plane — §7.3 callbacks, tunnel WSS,
+// chat.jsonl, workspace sync — and runs the session container as its
+// child. Without it the boot ends after the bare §7.3 start callback
+// (the pre-W11 behavior; the session then has no agent run loop).
+const harnessExecHook = `
+# --- hand the worker plane to the agent harness (§7.5, W11) ---
+if [ -x /usr/local/bin/solti-harness ]; then
+  mkdir -p /run/solti/workspace
+  exec /usr/local/bin/solti-harness --bundle /run/solti/bootstrap-bundle.json \
+    --api-url "$SOLTI_API_URL"
+fi
+`
+
 // cloudInit wraps a boot script into a minimal cloud-init user-data
 // document (AWS user-data, Azure CustomData).
 func cloudInit(script string) string {
@@ -152,4 +168,4 @@ if [ -n "$CALLBACK_TOKEN" ]; then
     -H "Content-Type: application/json" \
     -d '{"viewers": 0}' >/dev/null || true
 fi
-`
+` + harnessExecHook

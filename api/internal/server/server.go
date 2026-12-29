@@ -177,6 +177,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /internal/vm/finish", s.handleVMFinish)
 	mux.HandleFunc("POST /internal/vm/logs", s.handleVMLogs)
 	mux.HandleFunc("POST /internal/vm/metrics", s.handleVMMetrics)
+	// W11 §7.5 artifact presign channel (callback-token auth).
+	mux.HandleFunc("POST /internal/vm/artifact", s.handleVMArtifact)
 
 	// §12 request counters around the whole mux (route pattern from the
 	// matched ServeMux pattern).

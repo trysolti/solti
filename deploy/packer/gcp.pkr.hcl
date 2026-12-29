@@ -56,6 +56,16 @@ variable "soltivm_init_url" {
   default = ""
 }
 
+# Optional URL of the W11 agent harness release artifact (§7.5) to
+# preinstall at /usr/local/bin/solti-harness. The §7.2 boot script
+# (internal/provider/userdata.Build) execs it when present — baked
+# images ship it for instant session start; the stock fallback boots
+# without it (callbacks only) unless cloud-init installs it.
+variable "solti_harness_url" {
+  type    = string
+  default = ""
+}
+
 source "googlecompute" "solti-worker" {
   project_id              = var.project
   region                  = var.region
@@ -81,6 +91,7 @@ build {
     env = {
       DEBIAN_FRONTEND   = "noninteractive"
       SOLTIVM_INIT_URL  = var.soltivm_init_url
+      SOLTIVM_HARNESS_URL = var.solti_harness_url
     }
     inline = [
       "sudo apt-get update -y",
@@ -89,6 +100,8 @@ build {
       "sudo systemctl enable --now docker",
       # soltivm-init preinstall (optional; empty URL = stock fallback).
       "if [ -n \"$SOLTIVM_INIT_URL\" ]; then sudo curl -fsSL \"$SOLTIVM_INIT_URL\" -o /usr/local/bin/soltivm-init && sudo chmod 0755 /usr/local/bin/soltivm-init; fi",
+      # W11 agent harness preinstall (§7.5; empty URL = boot-script skip).
+      "if [ -n \"$SOLTIVM_HARNESS_URL\" ]; then sudo curl -fsSL \"$SOLTIVM_HARNESS_URL\" -o /usr/local/bin/solti-harness && sudo chmod 0755 /usr/local/bin/solti-harness; fi",
       "sudo mkdir -p /etc/solti /run/solti && sudo chmod 700 /run/solti",
     ]
   }

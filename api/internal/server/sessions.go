@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,15 +20,19 @@ import (
 )
 
 // agentSessionTemplate mirrors the §6.2 template jsonb contract:
-// prompt, system_prompt, model_provider, model, image, env, vm, timeout_seconds.
+// prompt, system_prompt, model_provider, model, image, entrypoint, args,
+// env, vm, timeout_seconds. entrypoint/args (W11, §6.3) are docker-style
+// overrides: users adapt the INVOCATION, not the image.
 type agentSessionTemplate struct {
 	Prompt         string            `json:"prompt"`
 	SystemPrompt   string            `json:"system_prompt,omitempty"`
 	ModelProvider  string            `json:"model_provider,omitempty"`
 	Model          string            `json:"model,omitempty"`
-	Image          string            `json:"image,omitempty"` // container image for the session
-	VM             *templateVM       `json:"vm,omitempty"`    // optional VM shape hint
-	Env            map[string]string `json:"env,omitempty"`   // sealed at rest (§12)
+	Image          string            `json:"image,omitempty"`      // container image for the session
+	Entrypoint     []string          `json:"entrypoint,omitempty"` // docker ENTRYPOINT override (§6.3, W11)
+	Args           []string          `json:"args,omitempty"`       // docker CMD appended after entrypoint (§6.3, W11)
+	VM             *templateVM       `json:"vm,omitempty"`         // optional VM shape hint
+	Env            map[string]string `json:"env,omitempty"`        // sealed at rest (§12)
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 }
 
@@ -123,6 +128,10 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 	}
 	if tpl.Prompt == "" {
 		writeJSON(w, http.StatusBadRequest, errJSON("template.prompt is required"))
+		return
+	}
+	if msg := validateInvocationOverride(tpl); msg != "" {
+		writeJSON(w, http.StatusBadRequest, errJSON(msg))
 		return
 	}
 	if tpl.TimeoutSeconds == 0 {
@@ -350,11 +359,31 @@ func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTempl
 		"model_provider":  tpl.ModelProvider,
 		"model":           tpl.Model,
 		"image":           tpl.Image,
+		"entrypoint":      tpl.Entrypoint,
+		"args":            tpl.Args,
 		"vm":              tpl.VM,
 		"env":             map[string]any{"sealed": true, "value": sealed},
 		"timeout_seconds": tpl.TimeoutSeconds,
 	}
 	return json.Marshal(wire)
+}
+
+// validateInvocationOverride checks the §6.3 entrypoint/args arrays:
+// when present, every element must be a non-empty string (a docker-style
+// override with empty fragments would produce a broken spawn command).
+// Returns an empty string when valid; otherwise the API error message.
+func validateInvocationOverride(tpl agentSessionTemplate) string {
+	for _, table := range []struct {
+		key   string
+		value []string
+	}{{"entrypoint", tpl.Entrypoint}, {"args", tpl.Args}} {
+		for _, v := range table.value {
+			if strings.TrimSpace(v) == "" {
+				return "template." + table.key + " must be a non-empty string array"
+			}
+		}
+	}
+	return ""
 }
 
 // unsealTemplateEnv opens the sealed env box from a stored template.
@@ -386,6 +415,12 @@ func templateKeys(tpl agentSessionTemplate) []string {
 	keys := []string{"prompt"}
 	if tpl.Image != "" {
 		keys = append(keys, "image")
+	}
+	if len(tpl.Entrypoint) > 0 {
+		keys = append(keys, "entrypoint")
+	}
+	if len(tpl.Args) > 0 {
+		keys = append(keys, "args")
 	}
 	if len(tpl.Env) > 0 {
 		keys = append(keys, "env(sealed)")

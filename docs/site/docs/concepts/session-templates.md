@@ -17,6 +17,8 @@ A **session template** is the JSON payload that fully describes an agent session
   "model_provider": "openai",
   "model": "gpt-4.1",
   "image": "alpine:latest",
+  "entrypoint": ["claude", "-p", "--output-format", "stream-json"],
+  "args": [],
   "env": { "API_BASE": "https://example.internal" },
   "vm": { "family": "e2-standard-2", "gpu_type": "", "gpu_count": 0 },
   "timeout_seconds": 3600
@@ -28,10 +30,16 @@ A **session template** is the JSON payload that fully describes an agent session
 | `prompt` | yes | The session prompt. Rejected when empty. |
 | `system_prompt` | no | Prepended system instruction. |
 | `model_provider`, `model` | no | Which model the agent runtime calls. |
-| `image` | no | Container image for the session, resolved through the configured [registry](./storage-and-registry). |
+| `image` | no | Container image for the session, resolved through the configured [registry](./storage-and-registry). Defaults to the reference agent image. |
+| `entrypoint` | no | Docker-style **ENTRYPOINT override** — adapt the *invocation*, not the image. When present, every element must be a non-empty string. |
+| `args` | no | Docker-style **CMD** appended after `entrypoint`. When present, every element must be a non-empty string. |
 | `env` | no | Session environment. Values are **sealed at rest** with AES-256-GCM using `SOLTI_SECRETS_KEY`; session creation fails closed if the key is missing. |
 | `vm` | no | Optional VM shape hint: `family` (e.g. `e2-standard-2`), `gpu_type`, `gpu_count`. |
 | `timeout_seconds` | no | Hard bound on the session. Valid range **60–86400**, default **3600**. |
+
+## Invocation and presets
+
+The [agent harness](../deployment/worker-images) runs the session container as its child and detects the agent from `entrypoint[0]` or the image name: `pi`, Claude Code (`claude`) and `codex` get structured transcripts + measured token usage with zero configuration; any other image is a generic stdio session (prompt on stdin, `SOLTI_PROMPT` in the environment). Omitting both `image` and `entrypoint` lands on the [reference agent image](../deployment/worker-images#reference-agent-image) (pinned `pi`).
 
 ## Where templates live
 
