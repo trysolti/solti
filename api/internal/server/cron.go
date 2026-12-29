@@ -53,12 +53,15 @@ type cronSessionJSON struct {
 	FailureStreak        int             `json:"failure_streak"`
 	PrecheckURL          string          `json:"precheck_url,omitempty"`
 	DisabledReason       string          `json:"disabled_reason,omitempty"`
-	Enabled              bool            `json:"enabled"`
-	NextRunAt            time.Time       `json:"next_run_at"`
-	LastRunAt            *time.Time      `json:"last_run_at,omitempty"`
-	SkippedCount         int             `json:"skipped_count"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            *time.Time      `json:"updated_at,omitempty"`
+	// Notify is the §9.5 push policy; always present (the DB default
+	// failure_only fills it).
+	Notify       string     `json:"notify"`
+	Enabled      bool       `json:"enabled"`
+	NextRunAt    time.Time  `json:"next_run_at"`
+	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
+	SkippedCount int        `json:"skipped_count"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 }
 
 // cronCreateRequest mirrors §9.3: schedule + tz + session template +
@@ -74,6 +77,8 @@ type cronCreateRequest struct {
 	MonthlyBudgetUSD     *float64             `json:"monthly_budget_usd"`
 	DisableAfterFailures *int                 `json:"disable_after_failures"`
 	PrecheckURL          string               `json:"precheck_url"`
+	// Notify is the §9.5 push policy; empty = the failure_only default.
+	Notify string `json:"notify"`
 }
 
 // cronUpdateRequest carries PATCH-able fields; nil = unchanged (§9.3:
@@ -90,6 +95,7 @@ type cronUpdateRequest struct {
 	MonthlyBudgetUSD     *float64              `json:"monthly_budget_usd"`
 	DisableAfterFailures *int                  `json:"disable_after_failures"`
 	PrecheckURL          *string               `json:"precheck_url"` // "" clears
+	Notify               *string               `json:"notify"`
 }
 
 // cronRunJSON is the run row + the live linked-session state (the
@@ -109,15 +115,20 @@ type cronRunJSON struct {
 	// CredentialRefs is the linked session's §7.6 broker audit (runs
 	// inherit via agent_sessions; names/digests only, never values).
 	CredentialRefs json.RawMessage `json:"credential_refs,omitempty"`
-	StartedAt      *time.Time      `json:"started_at,omitempty"`
-	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
+	// Summary is the §9.5 run digest artifact (last assistant message,
+	// exit state/reason, duration, cost breakdown, links); present once
+	// the scheduler landed the run.
+	Summary    json.RawMessage `json:"summary,omitempty"`
+	StartedAt  *time.Time      `json:"started_at,omitempty"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
 }
 
 const cronDefCols = `id, project_id, name, schedule_cron, schedule_tz, template,
 	concurrency_policy, workspace_mode, COALESCE(webhook_url, ''),
 	monthly_budget_usd, disable_after_failures, failure_streak,
 	COALESCE(precheck_url, ''), COALESCE(disabled_reason, ''),
+	COALESCE(notify, 'failure_only'),
 	enabled, next_run_at, last_run_at, skipped_count, created_at, updated_at`
 
 func scanCronJSON(row pgx.Row) (cronSessionJSON, error) {
@@ -126,7 +137,7 @@ func scanCronJSON(row pgx.Row) (cronSessionJSON, error) {
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Name, &c.ScheduleCron, &c.ScheduleTZ, &c.Template,
 		&c.ConcurrencyPolicy, &c.WorkspaceMode, &c.WebhookURL,
 		&c.MonthlyBudgetUSD, &c.DisableAfterFailures, &c.FailureStreak,
-		&c.PrecheckURL, &c.DisabledReason,
+		&c.PrecheckURL, &c.DisabledReason, &c.Notify,
 		&c.Enabled, &c.NextRunAt, &c.LastRunAt, &c.SkippedCount, &c.CreatedAt, &updatedAt)
 	if err == nil && updatedAt.Valid {
 		t := updatedAt.Time
@@ -183,6 +194,23 @@ func validateCronPrecheckURL(raw string) error {
 		return errors.New("precheck_url must be an http(s) URL")
 	}
 	return nil
+}
+
+// validNotify reports whether v is a §9.5 notify policy value.
+func validNotify(v string) bool {
+	switch v {
+	case "always", "failure_only", "off":
+		return true
+	}
+	return false
+}
+
+// effectiveNotify maps an omitted notify to the §9.5 default.
+func effectiveNotify(v string) string {
+	if v == "" {
+		return "failure_only"
+	}
+	return v
 }
 
 // parseHTTPSTextURL validates one http(s) URL string.
@@ -247,6 +275,10 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 	}
 	if req.WorkspaceMode == "" {
 		req.WorkspaceMode = WorkspaceEphemeral
+	}
+	if req.Notify != "" && !validNotify(req.Notify) {
+		writeJSON(w, http.StatusBadRequest, errJSON("notify must be always|failure_only|off"))
+		return
 	}
 	if err := validateCronPolicies(req.ConcurrencyPolicy, req.WorkspaceMode); err != nil {
 		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
@@ -314,13 +346,13 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 		INSERT INTO cron_agent_sessions
 			(project_id, name, schedule_cron, schedule_tz, template,
 			 concurrency_policy, workspace_mode, webhook_url, webhook_secret,
-			 monthly_budget_usd, disable_after_failures, precheck_url, next_run_at)
+			 monthly_budget_usd, disable_after_failures, precheck_url, notify, next_run_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9,
-			$10, $11, NULLIF($12, ''), $13)
+			$10, $11, NULLIF($12, ''), COALESCE(NULLIF($13, ''), 'failure_only'), $14)
 		RETURNING id
 	`, projectID, req.Name, req.ScheduleCron, req.ScheduleTZ, stored,
 		req.ConcurrencyPolicy, req.WorkspaceMode, req.WebhookURL, secretSealed,
-		req.MonthlyBudgetUSD, req.DisableAfterFailures, req.PrecheckURL,
+		req.MonthlyBudgetUSD, req.DisableAfterFailures, req.PrecheckURL, req.Notify,
 		sched.Next(time.Now())).Scan(&defID)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -345,6 +377,7 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 		MonthlyBudgetUSD:     req.MonthlyBudgetUSD,
 		DisableAfterFailures: req.DisableAfterFailures,
 		PrecheckURL:          req.PrecheckURL,
+		Notify:               effectiveNotify(req.Notify),
 		Enabled:              true,
 		NextRunAt:            sched.Next(time.Now()),
 		CreatedAt:            time.Now(),
@@ -501,6 +534,12 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if req.Notify != nil {
+		if !validNotify(*req.Notify) {
+			writeJSON(w, http.StatusBadRequest, errJSON("notify must be always|failure_only|off"))
+			return
+		}
+	}
 	monthlyBudget := req.MonthlyBudgetUSD
 	disableAfter := req.DisableAfterFailures
 	if err := validateCronGuardrails(monthlyBudget, disableAfter); err != nil {
@@ -578,12 +617,13 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 			disable_after_failures = COALESCE($14, disable_after_failures),
 			precheck_url = NULLIF($15, ''),
 			disabled_reason = CASE WHEN $16 THEN NULL ELSE disabled_reason END,
+			notify = COALESCE($17, notify),
 			updated_at = now()
 		WHERE id = $1 AND project_id = $2
 	`, def.ID, projectID, scheduleCron, scheduleTZ, template,
 		policy, mode, webhookURL, newSecretSealed, scheduleChanged, nextRunAt, req.Enabled,
 		monthlyBudget, disableAfter, precheckURL,
-		req.Enabled != nil && *req.Enabled)
+		req.Enabled != nil && *req.Enabled, req.Notify)
 	if err != nil || tag.RowsAffected() == 0 {
 		slog.ErrorContext(r.Context(), "cron session patch failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, errJSON("cron session patch failed"))
@@ -870,17 +910,21 @@ func mustJSON(v any) json.RawMessage {
 
 const cronRunCols = `r.id, r.cron_session_id, COALESCE(r.agent_session_id::text, ''), r.trigger, r.state,
 	COALESCE(s.state, ''), COALESCE(r.skip_reason, ''), COALESCE(s.error, ''),
-	COALESCE(s.credential_refs::text, ''),
+	COALESCE(s.credential_refs::text, ''), COALESCE(r.summary::text, ''),
 	r.started_at, r.finished_at, r.created_at`
 
 func scanCronRun(row pgx.Row) (cronRunJSON, error) {
 	var run cronRunJSON
 	var credRefs []byte
+	var summary []byte
 	err := row.Scan(&run.ID, &run.CronSessionID, &run.AgentSessionID, &run.Trigger, &run.State,
-		&run.AgentSessionState, &run.SkipReason, &run.ExitReason, &credRefs,
+		&run.AgentSessionState, &run.SkipReason, &run.ExitReason, &credRefs, &summary,
 		&run.StartedAt, &run.FinishedAt, &run.CreatedAt)
 	if len(credRefs) > 0 {
 		run.CredentialRefs = credRefs
+	}
+	if len(summary) > 0 {
+		run.Summary = summary
 	}
 	return run, err
 }

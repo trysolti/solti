@@ -151,11 +151,18 @@ func (m *memStore) CronRunBySession(_ context.Context, agentSessionID string) (C
 	for i := len(m.cronRunOrder) - 1; i >= 0; i-- {
 		r := m.cronRuns[m.cronRunOrder[i]]
 		if r.AgentSessionID == agentSessionID {
-			cc := CronRunContext{CronRunRow: *r}
-			if def := m.cronDefs[r.CronSessionID]; def != nil && def.WebhookURL != "" {
-				cc.WebhookConfigured = true
-				cc.WebhookURL = def.WebhookURL
-				cc.WebhookSecret = def.WebhookSecret
+			cc := CronRunContext{CronRunRow: *r, Notify: NotifyFailureOnly}
+			if def := m.cronDefs[r.CronSessionID]; def != nil {
+				cc.ProjectID = def.ProjectID
+				cc.CronName = def.Name
+				if def.Notify != "" {
+					cc.Notify = def.Notify
+				}
+				if def.WebhookURL != "" {
+					cc.WebhookConfigured = true
+					cc.WebhookURL = def.WebhookURL
+					cc.WebhookSecret = def.WebhookSecret
+				}
 			}
 			return cc, true, nil
 		}
@@ -260,7 +267,7 @@ func (m *memStore) MonthToDateSpend(_ context.Context, cronSessionID string, fro
 	return out, nil
 }
 
-func (m *memStore) InsertSkippedCronRun(_ context.Context, cronSessionID, skipReason string) error {
+func (m *memStore) InsertSkippedCronRun(_ context.Context, cronSessionID, skipReason string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cronInit()
@@ -272,7 +279,7 @@ func (m *memStore) InsertSkippedCronRun(_ context.Context, cronSessionID, skipRe
 		m.skipReasons = map[string]string{}
 	}
 	m.skipReasons[id] = skipReason
-	return nil
+	return id, nil
 }
 
 func (m *memStore) RecordCronRunOutcome(_ context.Context, cronSessionID string, failed bool) (int, bool, error) {
@@ -803,6 +810,101 @@ func (s *storageStub) DeletePrefix(ctx context.Context, _ storage.Location, pref
 		return nil
 	}
 	return s.deletePrefix(ctx, prefix)
+}
+
+// --- W14 run digests (§9.5) doubles ---
+
+func (m *memStore) SetCronRunSummary(_ context.Context, runID string, summary json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runSummaries == nil {
+		m.runSummaries = map[string]json.RawMessage{}
+	}
+	m.runSummaries[runID] = summary
+	return nil
+}
+
+func (m *memStore) ProjectIdentity(_ context.Context, projectID string) (string, string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if name, ok := m.projectNames[projectID]; ok {
+		return name, "org-" + projectID, true, nil
+	}
+	return projectID, "org-" + projectID, true, nil
+}
+
+func (m *memStore) DigestRunRows(_ context.Context, projectID string, from, to time.Time) ([]DigestRunRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cronInit()
+	out := []DigestRunRow{}
+	for _, id := range m.cronRunOrder {
+		r := m.cronRuns[id]
+		def := m.cronDefs[r.CronSessionID]
+		if def == nil || def.ProjectID != projectID {
+			continue
+		}
+		inWindow := func(t *time.Time) bool { return t != nil && !t.Before(from) && t.Before(to) }
+		if r.State == "skipped" {
+			if !inWindow(r.StartedAt) {
+				continue
+			}
+			out = append(out, DigestRunRow{RunID: r.ID, CronSessionID: r.CronSessionID, CronName: def.Name, Trigger: r.Trigger, State: r.State, SkipReason: m.skipReasons[r.ID], StartedAt: r.StartedAt, FinishedAt: r.FinishedAt})
+			continue
+		}
+		if r.AgentSessionID == "" || !inWindow(r.StartedAt) {
+			continue
+		}
+		s := m.sessions[r.AgentSessionID]
+		out = append(out, DigestRunRow{
+			RunID: r.ID, CronSessionID: r.CronSessionID, CronName: def.Name, Trigger: r.Trigger,
+			State: s.State, ExitReason: m.exitReasonOf(s), StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+			CostEstimate: s.CostEstimate, Usage: s.Usage, Template: s.Template,
+			Summary: m.runSummaries[r.ID], AgentSessionID: s.ID,
+		})
+	}
+	return out, nil
+}
+
+func (m *memStore) exitReasonOf(s SessionRow) string {
+	if s.Error != nil {
+		return *s.Error
+	}
+	return ""
+}
+
+func (m *memStore) ClaimDigestDay(_ context.Context, projectID string, day time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := projectID + "|" + day.Format("2006-01-02")
+	if m.digestDays == nil {
+		m.digestDays = map[string]bool{}
+	}
+	if m.digestDays[key] {
+		return false, nil
+	}
+	m.digestDays[key] = true
+	return true, nil
+}
+
+func (m *memStore) DigestProjectsWithRuns(_ context.Context, from, to time.Time) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cronInit()
+	seen := map[string]bool{}
+	out := []string{}
+	for _, id := range m.cronRunOrder {
+		r := m.cronRuns[id]
+		def := m.cronDefs[r.CronSessionID]
+		if def == nil || r.StartedAt == nil || r.StartedAt.Before(from) || !r.StartedAt.Before(to) {
+			continue
+		}
+		if !seen[def.ProjectID] {
+			seen[def.ProjectID] = true
+			out = append(out, def.ProjectID)
+		}
+	}
+	return out, nil
 }
 
 var _ = metrics.New // keep the metrics import anchored (Loop wiring uses it)

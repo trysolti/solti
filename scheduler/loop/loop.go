@@ -10,6 +10,7 @@ import (
 
 	"github.com/solti-oss/solti/internal/cost"
 	"github.com/solti-oss/solti/internal/metrics"
+	"github.com/solti-oss/solti/internal/notify"
 	"github.com/solti-oss/solti/internal/provider/compute"
 	"github.com/solti-oss/solti/internal/provider/router"
 	"github.com/solti-oss/solti/internal/provider/storage"
@@ -74,6 +75,16 @@ type Loop struct {
 	// 1s/10s/60s.
 	WebhookBackoffs []time.Duration
 
+	// W14 run digests (§9.5): Notifier carries the RESOLVED notification
+	// channels (nil = notifications disabled); DigestEnabled/DigestHour
+	// drive the daily project digest; DashboardBaseURL is the optional
+	// public dashboard origin for message links. *notify.Channels is
+	// the production implementation.
+	Notifier         digestNotifier
+	DigestEnabled    bool
+	DigestHour       int
+	DashboardBaseURL string
+
 	// Cooldown knobs (tests may shorten); zero values fall back to the
 	// §8 defaults.
 	ProvisionCooldown time.Duration
@@ -101,6 +112,13 @@ type costEstimator interface {
 	CostForTokens(ctx context.Context, provider, model string, usage cost.TokenUsage) (cost.TokenCost, error)
 }
 
+// digestNotifier is the §9.5 notification seam (*notify.Channels is
+// the production implementation; tests record).
+type digestNotifier interface {
+	Enabled() bool
+	Send(ctx context.Context, m notify.Message) []error
+}
+
 // runCost is the §9.4 estimated cost breakdown — the currency of the
 // budget guardrails: VM elapsed time × estimate + token cost from the
 // model price table. Every figure is an ESTIMATE except the token
@@ -115,7 +133,7 @@ type runCost struct {
 
 // Run executes the tick loop until ctx is canceled: provision →
 // supervise → cron → teardown/idle-kill passes each tick, the orphan
-// reaper hourly (§8, §9).
+// reaper hourly (§8, §9), and the §9.5 digest check hourly.
 func (l *Loop) Run(ctx context.Context) error {
 	tick := l.Tick
 	if tick <= 0 {
@@ -123,6 +141,8 @@ func (l *Loop) Run(ctx context.Context) error {
 	}
 	reap := time.NewTicker(ReapEvery)
 	defer reap.Stop()
+	digest := time.NewTicker(DigestCheckEvery)
+	defer digest.Stop()
 	l.Log.Info("scheduler loop started", "tick", tick.String())
 	for {
 		l.SupervisePass(ctx)
@@ -136,6 +156,8 @@ func (l *Loop) Run(ctx context.Context) error {
 		case <-time.After(tick):
 		case <-reap.C:
 			l.ReapPass(ctx)
+		case <-digest.C:
+			l.DigestPass(ctx)
 		}
 	}
 }

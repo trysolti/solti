@@ -363,3 +363,66 @@ func TestBrokerSourcesValidation(t *testing.T) {
 		t.Fatalf("complete azure_keyvault source rejected: %v", err)
 	}
 }
+
+func TestNotificationsDefaultsAndEnvSecretIndirection(t *testing.T) {
+	t.Setenv("SOLTI_DATABASE_URL", "postgres://x/y")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load error = %v", err)
+	}
+	if cfg.Notifications.DigestHour != DefaultDigestHour || cfg.Notifications.DigestEnabled {
+		t.Fatalf("digest defaults = hour %d enabled %v, want %d/false", cfg.Notifications.DigestHour, cfg.Notifications.DigestEnabled, DefaultDigestHour)
+	}
+	if cfg.Notifications.SMTP.Port != 587 || !cfg.StartTLSEnabled() {
+		t.Fatalf("smtp defaults = port %d starttls %v, want 587/true", cfg.Notifications.SMTP.Port, cfg.StartTLSEnabled())
+	}
+	// Empty channel names = disabled channels (no error).
+	if v, err := cfg.SlackWebhook(); v != "" || err != nil {
+		t.Fatalf("unconfigured slack = %q %v, want disabled", v, err)
+	}
+
+	// Env overrides for the whole block; the webhook config values are
+	// ENV-VAR NAMES, resolved at send time.
+	t.Setenv("SOLTI_NOTIFICATIONS_SLACK_WEBHOOK_URL", "SOLTI_TEST_SLACK_URL")
+	t.Setenv("SOLTI_NOTIFICATIONS_DISCORD_WEBHOOK_URL", "SOLTI_TEST_DISCORD_URL")
+	t.Setenv("SOLTI_NOTIFICATIONS_DIGEST_ENABLED", "true")
+	t.Setenv("SOLTI_NOTIFICATIONS_DIGEST_HOUR", "6")
+	t.Setenv("SOLTI_NOTIFICATIONS_SMTP_HOST", "smtp.example.com")
+	t.Setenv("SOLTI_NOTIFICATIONS_SMTP_FROM", "digests@example.com")
+	t.Setenv("SOLTI_TEST_SLACK_URL", "https://hooks.slack.com/services/T/B/X")
+	t.Setenv("SOLTI_TEST_DISCORD_URL", "https://discord.com/api/webhooks/1/x")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("Load error = %v", err)
+	}
+	if !cfg.Notifications.DigestEnabled || cfg.Notifications.DigestHour != 6 {
+		t.Fatalf("digest env = %+v", cfg.Notifications)
+	}
+	if cfg.Notifications.SlackWebhookURL != "SOLTI_TEST_SLACK_URL" {
+		t.Fatalf("slack config = %q, want the env-var NAME", cfg.Notifications.SlackWebhookURL)
+	}
+	if slack, err := cfg.SlackWebhook(); err != nil || slack != "https://hooks.slack.com/services/T/B/X" {
+		t.Fatalf("slack resolve = %q %v", slack, err)
+	}
+	if discord, err := cfg.DiscordWebhook(); err != nil || discord != "https://discord.com/api/webhooks/1/x" {
+		t.Fatalf("discord resolve = %q %v", discord, err)
+	}
+	// A named-but-unset env var fails the channel (the scheduler warns
+	// and disables it).
+	t.Setenv("SOLTI_TEST_DISCORD_URL", "")
+	if _, err := cfg.DiscordWebhook(); err == nil {
+		t.Fatal("unset discord env resolved without error")
+	}
+	// smtp host without from fails boot validation.
+	t.Setenv("SOLTI_NOTIFICATIONS_SMTP_FROM", "")
+	if _, err := Load(""); err == nil {
+		t.Fatal("smtp host without from succeeded, want fail-fast")
+	}
+	// digest_hour bounds.
+	t.Setenv("SOLTI_NOTIFICATIONS_SMTP_HOST", "")
+	t.Setenv("SOLTI_NOTIFICATIONS_SMTP_FROM", "d@e.com")
+	t.Setenv("SOLTI_NOTIFICATIONS_DIGEST_HOUR", "24")
+	if _, err := Load(""); err == nil {
+		t.Fatal("digest_hour 24 succeeded, want fail-fast")
+	}
+}

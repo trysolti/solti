@@ -1544,7 +1544,7 @@ components:
     CronSession:
       type: object
       description: Cron agent-session definition. Never carries `webhook_secret`.
-      required: [id, project_id, name, schedule_cron, schedule_tz, template, concurrency_policy, workspace_mode, enabled, next_run_at, skipped_count, created_at]
+      required: [id, project_id, name, schedule_cron, schedule_tz, template, concurrency_policy, workspace_mode, notify, enabled, next_run_at, skipped_count, created_at]
       properties:
         id:
           type: string
@@ -1586,6 +1586,11 @@ components:
         disabled_reason:
           type: string
           description: Why the definition was auto-disabled (e.g. `consecutive_failures`); cleared on re-enable.
+        notify:
+          type: string
+          enum: [always, failure_only, off]
+          default: failure_only
+          description: 'Immediate push policy for this definition''s terminal run events to the deployment notification channels (§9.5): `always` pushes every terminal event, `failure_only` everything but a clean completion (failures, skipped ticks, auto-disable), `off` nothing.'
         enabled:
           type: boolean
           description: Paused when `false` (scheduler skips; manual trigger still works).
@@ -1647,6 +1652,10 @@ components:
         precheck_url:
           type: string
           description: Optional zero-cost precheck gate URL (http(s)) fetched before spawn (§9.4).
+        notify:
+          type: string
+          enum: [always, failure_only, off]
+          description: Optional immediate push policy (§9.5); defaults to `failure_only` when omitted.
       additionalProperties: false
     CronSessionUpdateRequest:
       type: object
@@ -1679,6 +1688,10 @@ components:
         precheck_url:
           type: string
           description: New precheck gate URL, or empty string to clear (§9.4).
+        notify:
+          type: string
+          enum: [always, failure_only, off]
+          description: New immediate push policy (§9.5). Omitted = unchanged.
       additionalProperties: false
     CronRun:
       type: object
@@ -1710,6 +1723,10 @@ components:
         exit_reason:
           type: string
           description: The linked session's terminal error (§9.4) — e.g. `budget_exceeded` when the per-run guardrail stopped the run. Present on finished runs.
+        summary:
+          type: object
+          description: |
+            The §9.5 run digest artifact the scheduler writes at the run's terminal transition (absent while in flight): `last_assistant_message` (text blocks of the last assistant transcript message), `exit_state`, `exit_reason`, `duration_s`, `cost {vm_usd, tokens_usd, total_usd, tokens_provenance}`, `agent_session_id`, `skip_reason` (skipped ticks only), `failure_reason` (failed runs), and `links {transcript, cron_run}` (transcript is the chat.jsonl object key relative to the project workspace root). Notification payloads (§9.5) derive from it.
         credential_refs:
           description: The linked agent session's §7.6 broker audit (runs inherit via `agent_sessions`; names/digests only, never values).
           type: array

@@ -113,10 +113,13 @@ type CronDefRow struct {
 	DisableAfterFailures int     // consecutive-failure auto-disable (0 = off)
 	FailureStreak        int
 	PrecheckURL          string // zero-cost GET gate before spawn
-	Enabled              bool
-	NextRunAt            time.Time
-	LastRunAt            *time.Time
-	SkippedCount         int
+	// Notify is the W14 §9.5 push policy: always | failure_only | off
+	// (default failure_only).
+	Notify       string
+	Enabled      bool
+	NextRunAt    time.Time
+	LastRunAt    *time.Time
+	SkippedCount int
 }
 
 // CronRunRow is the projection of cron_agent_session_runs.
@@ -131,12 +134,16 @@ type CronRunRow struct {
 }
 
 // CronRunContext is a run row joined with the fields its lifecycle
-// (mirror + webhook) needs from the definition.
+// (mirror + webhook + digest, §9.1/§9.5) needs from the definition.
 type CronRunContext struct {
 	CronRunRow
+	ProjectID         string // the definition's project (§9.5 titles/links)
+	CronName          string
 	WebhookConfigured bool
 	WebhookURL        string
 	WebhookSecret     []byte // sealed form, §12
+	// Notify is the definition's §9.5 push policy.
+	Notify string
 }
 
 // CronSpendRow is one cron run's month-to-date cost inputs (§9.4
@@ -156,6 +163,27 @@ type VolumeRow struct {
 	ID       string
 	Mode     string // persistent | ephemeral
 	Location json.RawMessage
+}
+
+// DigestRunRow is one run's contribution to the §9.5 daily project
+// digest: identity + outcome + the cost inputs the loop prices in Go.
+type DigestRunRow struct {
+	RunID         string
+	CronSessionID string // empty for manual runs
+	CronName      string
+	Trigger       string // scheduled | manual
+	State         string
+	SkipReason    string
+	ExitReason    string
+	StartedAt     *time.Time
+	FinishedAt    *time.Time
+	CostEstimate  json.RawMessage
+	Usage         json.RawMessage
+	Template      json.RawMessage
+	Summary       json.RawMessage
+	// AgentSessionID links the digest row to the run's session for
+	// per-run cost estimation (empty on skipped ticks).
+	AgentSessionID string
 }
 
 // CronSpawn carries one §9.1 spawn: the run row, the linked session
@@ -219,7 +247,8 @@ type Store interface {
 	// InsertSkippedCronRun records a tick skipped BEFORE spawn (§9.4
 	// precheck gate / monthly cap): a run row with state='skipped' and
 	// the skip_reason, so the runs API surfaces why nothing spawned.
-	InsertSkippedCronRun(ctx context.Context, cronSessionID, skipReason string) error
+	// Returns the new run row id (the §9.5 summary lands on it).
+	InsertSkippedCronRun(ctx context.Context, cronSessionID, skipReason string) (string, error)
 	// RecordCronRunOutcome maintains failure_streak (§9.2): reset on
 	// success, incremented on failure; when the streak reaches the
 	// definition's disable_after_failures the definition is auto-disabled
@@ -270,6 +299,30 @@ type Store interface {
 	// row is located through the definition's runs → their sessions →
 	// last_session_id (the schema has no cron_session_id column).
 	EnsurePersistentVolumeID(ctx context.Context, def CronDefRow, location json.RawMessage) (string, error)
+
+	// --- W14 run digests (§9.5) ---
+
+	// SetCronRunSummary stores the §9.5 summary artifact jsonb on a run
+	// row (terminal transition or skipped tick).
+	SetCronRunSummary(ctx context.Context, runID string, summary json.RawMessage) error
+	// ProjectIdentity resolves a project's display name + org id (the
+	// §9.5 digest title + dashboard link need both); found=false when
+	// the row is gone.
+	ProjectIdentity(ctx context.Context, projectID string) (name, orgID string, found bool, err error)
+	// DigestRunRows returns one row per project run created in [from, to)
+	// (manual + cron) with the fields the daily digest aggregates:
+	// state, skip/exit reasons, cost inputs, and the composed summary.
+	DigestRunRows(ctx context.Context, projectID string, from, to time.Time) ([]DigestRunRow, error)
+	// ClaimDigestDay idempotently claims the daily digest for one
+	// project for `day` (§9.5 digest_sent marker): the (project_id, day)
+	// INSERT … ON CONFLICT DO NOTHING wins exactly once, so concurrent
+	// ticks or replicas never double-send. true = this caller owns the
+	// digest for that day.
+	ClaimDigestDay(ctx context.Context, projectID string, day time.Time) (bool, error)
+	// DigestProjectsWithRuns lists the project ids that had at least one
+	// run created in [from, to) — the §9.5 daily digest audience (a
+	// project with no runs gets no message).
+	DigestProjectsWithRuns(ctx context.Context, from, to time.Time) ([]string, error)
 }
 
 // PGStore is the pgx-backed Store.
@@ -357,7 +410,7 @@ func (s *PGStore) Get(ctx context.Context, id string) (SessionRow, error) {
 		       dispatched_at, started_at, finished_at, idle_since,
 		       COALESCE((template->>'timeout_seconds')::int, 3600), created_at
 		FROM agent_sessions WHERE id = $1
-	`, id).Scan(&r.ID, &r.ProjectID, &r.State, &r.Template, &r.VM, &r.CostEstimate, &r.Error,
+	`, id).Scan(&r.ID, &r.ProjectID, &r.State, &r.Template, &r.VM, &r.CostEstimate, &r.Usage, &r.Error,
 		&r.DispatchedAt, &r.StartedAt, &r.FinishedAt, &r.IdleSince, &r.TimeoutSeconds, &r.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SessionRow{}, ErrNotFound
@@ -497,6 +550,7 @@ const cronDefCols = `id, project_id, name, schedule_cron, schedule_tz, template,
 	COALESCE(webhook_secret, ''::bytea),
 	COALESCE(monthly_budget_usd, 0), COALESCE(disable_after_failures, 0),
 	failure_streak, COALESCE(precheck_url, ''),
+	COALESCE(notify, 'failure_only'),
 	enabled, next_run_at, last_run_at, skipped_count`
 
 func scanCronDef(row pgx.Row) (CronDefRow, error) {
@@ -504,6 +558,7 @@ func scanCronDef(row pgx.Row) (CronDefRow, error) {
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.ScheduleCron, &d.ScheduleTZ, &d.Template,
 		&d.ConcurrencyPolicy, &d.WorkspaceMode, &d.WebhookURL, &d.WebhookSecret,
 		&d.MonthlyBudgetUSD, &d.DisableAfterFailures, &d.FailureStreak, &d.PrecheckURL,
+		&d.Notify,
 		&d.Enabled, &d.NextRunAt, &d.LastRunAt, &d.SkippedCount)
 	return d, err
 }
@@ -687,14 +742,17 @@ func (s *PGStore) CronRunBySession(ctx context.Context, agentSessionID string) (
 	err := s.pool.QueryRow(ctx, `
 		SELECT r.id, r.cron_session_id, COALESCE(r.agent_session_id::text, ''), r.trigger, r.state,
 		       r.started_at, r.finished_at,
-		       d.webhook_url IS NOT NULL, COALESCE(d.webhook_url, ''), COALESCE(d.webhook_secret, ''::bytea)
+		       d.project_id::text, d.name,
+		       d.webhook_url IS NOT NULL, COALESCE(d.webhook_url, ''), COALESCE(d.webhook_secret, ''::bytea),
+		       COALESCE(d.notify, 'failure_only')
 		FROM cron_agent_session_runs r
 		JOIN cron_agent_sessions d ON d.id = r.cron_session_id
 		WHERE r.agent_session_id = $1
 		ORDER BY r.created_at DESC, r.id DESC
 		LIMIT 1
 	`, agentSessionID).Scan(&cc.ID, &cc.CronSessionID, &cc.AgentSessionID, &cc.Trigger, &cc.State,
-		&cc.StartedAt, &cc.FinishedAt, &cc.WebhookConfigured, &cc.WebhookURL, &cc.WebhookSecret)
+		&cc.StartedAt, &cc.FinishedAt, &cc.ProjectID, &cc.CronName,
+		&cc.WebhookConfigured, &cc.WebhookURL, &cc.WebhookSecret, &cc.Notify)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CronRunContext{}, false, nil
 	}
@@ -797,13 +855,15 @@ func (s *PGStore) MonthToDateSpend(ctx context.Context, cronSessionID string, fr
 }
 
 // InsertSkippedCronRun implements Store: a run row with state='skipped'
-// carries the §9.4 skip_reason for the runs API.
-func (s *PGStore) InsertSkippedCronRun(ctx context.Context, cronSessionID, skipReason string) error {
-	_, err := s.pool.Exec(ctx, `
+// carries the §9.4 skip_reason for the runs API; the §9.5 summary lands
+// on the returned row.
+func (s *PGStore) InsertSkippedCronRun(ctx context.Context, cronSessionID, skipReason string) (string, error) {
+	var runID string
+	err := s.pool.QueryRow(ctx, `
 		INSERT INTO cron_agent_session_runs (cron_session_id, trigger, state, skip_reason, started_at, finished_at)
-		VALUES ($1, 'scheduled', 'skipped', $2, now(), now())
-	`, cronSessionID, skipReason)
-	return err
+		VALUES ($1, 'scheduled', 'skipped', $2, now(), now()) RETURNING id
+	`, cronSessionID, skipReason).Scan(&runID)
+	return runID, err
 }
 
 // RecordCronRunOutcome implements Store: failure_streak reset/increment
@@ -840,4 +900,111 @@ func (s *PGStore) RecordCronRunOutcome(ctx context.Context, cronSessionID string
 		return streak, false, err
 	}
 	return streak, tag.RowsAffected() > 0, nil
+}
+
+// --- W14 run digests (§9.5) ---
+
+// SetCronRunSummary implements Store.
+func (s *PGStore) SetCronRunSummary(ctx context.Context, runID string, summary json.RawMessage) error {
+	_, err := s.pool.Exec(ctx, `UPDATE cron_agent_session_runs SET summary = $2 WHERE id = $1`, runID, summary)
+	return err
+}
+
+// ProjectIdentity implements Store.
+func (s *PGStore) ProjectIdentity(ctx context.Context, projectID string) (string, string, bool, error) {
+	var name, orgID string
+	err := s.pool.QueryRow(ctx, `SELECT name, org_id::text FROM projects WHERE id = $1`, projectID).Scan(&name, &orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return name, orgID, true, nil
+}
+
+// DigestRunRows implements Store: one row per run created in [from, to)
+// — cron skipped ticks (no linked session) UNION ALL real sessions
+// (manual runs carry no cron linkage) — the §9.5 daily digest inputs.
+func (s *PGStore) DigestRunRows(ctx context.Context, projectID string, from, to time.Time) ([]DigestRunRow, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT r.id::text AS run_id, COALESCE(r.cron_session_id::text, '') AS cron_session_id,
+		       COALESCE(d.name, '') AS cron_name,
+		       r.trigger, r.state, COALESCE(r.skip_reason, '') AS skip_reason, '' AS exit_reason,
+		       r.started_at, r.finished_at,
+		       'null'::jsonb, 'null'::jsonb, '{}'::jsonb,
+		       COALESCE(r.summary, 'null'::jsonb) AS summary, '' AS agent_session_id
+		FROM cron_agent_session_runs r
+		JOIN cron_agent_sessions d ON d.id = r.cron_session_id
+		WHERE d.project_id = $1 AND r.state = 'skipped'
+		  AND r.created_at >= $2 AND r.created_at < $3
+		UNION ALL
+		SELECT s.id::text, COALESCE(r.cron_session_id::text, ''), COALESCE(d.name, ''),
+		       COALESCE(r.trigger, 'manual'), s.state, COALESCE(r.skip_reason, ''), COALESCE(s.error, ''),
+		       s.started_at, s.finished_at,
+		       COALESCE(s.cost_estimate, 'null'::jsonb), COALESCE(s.usage, 'null'::jsonb), s.template,
+		       COALESCE(r.summary, 'null'::jsonb), s.id::text
+		FROM agent_sessions s
+		LEFT JOIN cron_agent_session_runs r ON r.agent_session_id = s.id
+		LEFT JOIN cron_agent_sessions d ON d.id = r.cron_session_id
+		WHERE s.project_id = $1 AND s.created_at >= $2 AND s.created_at < $3
+		ORDER BY started_at NULLS LAST, run_id
+	`, projectID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DigestRunRow{}
+	for rows.Next() {
+		var r DigestRunRow
+		if err := rows.Scan(&r.RunID, &r.CronSessionID, &r.CronName, &r.Trigger, &r.State,
+			&r.SkipReason, &r.ExitReason, &r.StartedAt, &r.FinishedAt,
+			&r.CostEstimate, &r.Usage, &r.Template, &r.Summary, &r.AgentSessionID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ClaimDigestDay implements Store: the (project_id, day) pair is the
+// §9.5 digest_sent marker — INSERT … ON CONFLICT DO NOTHING wins once.
+func (s *PGStore) ClaimDigestDay(ctx context.Context, projectID string, day time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO project_digests (project_id, day) VALUES ($1, $2)
+		ON CONFLICT (project_id, day) DO NOTHING
+	`, projectID, day)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// DigestProjectsWithRuns implements Store: the distinct projects with
+// runs (cron skipped ticks or sessions) created in the window.
+func (s *PGStore) DigestProjectsWithRuns(ctx context.Context, from, to time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT d.project_id::text
+		FROM cron_agent_session_runs r
+		JOIN cron_agent_sessions d ON d.id = r.cron_session_id
+		WHERE r.created_at >= $1 AND r.created_at < $2
+		UNION
+		SELECT DISTINCT s.project_id::text
+		FROM agent_sessions s
+		WHERE s.created_at >= $1 AND s.created_at < $2
+		ORDER BY 1
+	`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }

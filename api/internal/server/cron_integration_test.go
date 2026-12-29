@@ -396,7 +396,7 @@ func TestIntegrationCronBudgetGuardrails(t *testing.T) {
 		"precheck_url":       "",
 		"enabled":            true,
 	}, f.auth())
-	if patched["monthly_budget_usd"] != 40.0 || patched["precheck_url"] != "" {
+	if patched["monthly_budget_usd"] != 40.0 || patched["precheck_url"] != nil {
 		t.Fatalf("patched = %v", patched)
 	}
 	if _, err := f.pool.Exec(context.Background(),
@@ -404,7 +404,9 @@ func TestIntegrationCronBudgetGuardrails(t *testing.T) {
 		t.Fatalf("seed disable: %v", err)
 	}
 	_, reenabled := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"enabled": true}, f.auth())
-	if reenabled["enabled"] != true || reenabled["disabled_reason"] != "" {
+	// Cleared guardrail fields are ABSENT in the response shape (§9.2:
+	// unset guardrails are omitted), so a nil value proves the clear.
+	if reenabled["enabled"] != true || reenabled["disabled_reason"] != nil {
 		t.Fatalf("re-enable must clear disabled_reason: %v", reenabled)
 	}
 
@@ -413,7 +415,7 @@ func TestIntegrationCronBudgetGuardrails(t *testing.T) {
 	if trig["run_id"] == nil {
 		t.Fatalf("trigger failed: %v", trig)
 	}
-	_, sessionID := trig["agent_session_id"].(string)
+	sessionID, _ := trig["agent_session_id"].(string)
 	if _, err := f.pool.Exec(context.Background(),
 		`UPDATE agent_sessions SET state = 'tearing_down', error = 'budget_exceeded' WHERE id = $1`, sessionID); err != nil {
 		t.Fatalf("seed exit: %v", err)
@@ -643,5 +645,96 @@ func TestIntegrationCronBundleStripsPrompt(t *testing.T) {
 	env, _ := sessionPayload["env"].(map[string]any)
 	if env == nil || env["sealed"] != true {
 		t.Fatalf("cron bundle lost the sealed env: %v", sessionPayload["env"])
+	}
+}
+
+// W14 run digests & notifications (§9.5): the notify policy round-trips
+// through create/PATCH/GET with §9.3 validation, and the runs surface
+// exposes the scheduler-written summary artifact.
+func TestIntegrationCronNotifyAndSummary(t *testing.T) {
+	f := newCronFixture(t)
+
+	resp, out := postJSON(t, f.url(""), map[string]any{
+		"name":          "notified",
+		"schedule_cron": "0 9 * * *",
+		"notify":        "always",
+		"template":      map[string]any{"prompt": "p"},
+	}, f.auth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d (%v)", resp.StatusCode, out)
+	}
+	defID := out["id"].(string)
+	if out["notify"] != "always" {
+		t.Fatalf("create response notify = %v", out["notify"])
+	}
+
+	// The failure_only default applies when omitted.
+	_, def2 := postJSON(t, f.url(""), map[string]any{
+		"name": "defaulted", "schedule_cron": "0 9 * * *",
+		"template": map[string]any{"prompt": "p"},
+	}, f.auth())
+	if def2["notify"] != "failure_only" {
+		t.Fatalf("default notify = %v, want failure_only", def2["notify"])
+	}
+
+	// PATCH updates the policy; GET carries it.
+	_, patched := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"notify": "off"}, f.auth())
+	if patched["notify"] != "off" {
+		t.Fatalf("patched notify = %v", patched["notify"])
+	}
+	_, got := sendJSON(t, "GET", f.url("/"+defID), nil, f.auth())
+	if got["notify"] != "off" {
+		t.Fatalf("GET notify = %v", got["notify"])
+	}
+	// Validation (§9.3: notify ∈ always|failure_only|off).
+	if r, _ := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"notify": "sometimes"}, f.auth()); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid notify status = %d, want 400", r.StatusCode)
+	}
+	if r, _ := postJSON(t, f.url(""), map[string]any{
+		"name": "badnotify", "schedule_cron": "0 9 * * *", "notify": "yell",
+		"template": map[string]any{"prompt": "p"},
+	}, f.auth()); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid create notify status = %d, want 400", r.StatusCode)
+	}
+
+	// The runs surface exposes the §9.5 summary artifact: seed a
+	// finished run with a scheduler-written summary + a skipped tick.
+	_, trig := postJSON(t, f.url("/"+defID+"/trigger"), map[string]any{}, f.auth())
+	runID := trig["run_id"].(string)
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE agent_sessions SET state = 'completed', finished_at = now() WHERE id = $1`, trig["agent_session_id"]); err != nil {
+		t.Fatalf("seed complete: %v", err)
+	}
+	summary := map[string]any{
+		"exit_state":             "completed",
+		"last_assistant_message": "done",
+		"cost":                   map[string]any{"vm_usd": 0.01, "tokens_usd": 0.002, "total_usd": 0.012},
+		"links":                  map[string]any{"cron_run": runID},
+	}
+	raw, _ := json.Marshal(summary)
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE cron_agent_session_runs SET summary = $2 WHERE id = $1`, runID, raw); err != nil {
+		t.Fatalf("seed summary: %v", err)
+	}
+	_, detail := sendJSON(t, "GET", f.url("/"+defID+"/runs/"+runID), nil, f.auth())
+	gotSummary, ok := detail["summary"].(map[string]any)
+	if !ok || gotSummary["exit_state"] != "completed" || gotSummary["last_assistant_message"] != "done" {
+		t.Fatalf("run detail summary = %v", detail["summary"])
+	}
+	if _, err := f.pool.Exec(context.Background(),
+		`INSERT INTO cron_agent_session_runs (cron_session_id, trigger, state, skip_reason, summary, started_at, finished_at)
+		 VALUES ($1, 'scheduled', 'skipped', 'budget', '{"exit_state":"skipped","skip_reason":"budget"}'::jsonb, now(), now())`, defID); err != nil {
+		t.Fatalf("seed skip: %v", err)
+	}
+	_, runs := f.getList(t, f.url("/"+defID+"/runs"))
+	sawSkippedSummary := false
+	for _, r := range runs {
+		run := r.(map[string]any)
+		if s, ok := run["summary"].(map[string]any); ok && run["state"] == "skipped" && s["skip_reason"] == "budget" {
+			sawSkippedSummary = true
+		}
+	}
+	if !sawSkippedSummary {
+		t.Fatalf("runs list missing skipped summary: %v", runs)
 	}
 }

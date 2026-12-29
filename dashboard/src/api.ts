@@ -79,6 +79,8 @@ export interface CronSession {
 	failure_streak?: number;
 	precheck_url?: string;
 	disabled_reason?: string;
+	// W14 §9.5 immediate push policy.
+	notify?: string;
 	enabled: boolean;
 	next_run_at: string;
 	last_run_at?: string;
@@ -95,9 +97,25 @@ export interface CronRun {
 	agent_session_state?: string;
 	skip_reason?: string;
 	exit_reason?: string;
+	// W14 §9.5 run digest artifact (absent while in flight).
+	summary?: CronRunSummary;
 	started_at?: string;
 	finished_at?: string;
 	created_at: string;
+}
+
+// CronRunSummary is the run digest the scheduler writes at the run's
+// terminal transition (§9.5).
+export interface CronRunSummary {
+	last_assistant_message?: string;
+	exit_state?: string;
+	exit_reason?: string;
+	duration_s?: number;
+	cost?: { vm_usd?: number; tokens_usd?: number; total_usd?: number; tokens_provenance?: string };
+	agent_session_id?: string;
+	skip_reason?: string;
+	failure_reason?: string;
+	links?: { transcript?: string; cron_run?: string };
 }
 
 function authHeaders(): HeadersInit {
@@ -146,6 +164,7 @@ export function createCronSession(
 		monthly_budget_usd?: number;
 		disable_after_failures?: number;
 		precheck_url?: string;
+		notify?: string;
 	},
 ): Promise<CronSession & { webhook_secret?: string }> {
 	return apiCall(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions`, {
@@ -159,7 +178,7 @@ export function patchCronSession(
 	orgId: string,
 	projectId: string,
 	cronId: string,
-	body: { enabled?: boolean; monthly_budget_usd?: number; disable_after_failures?: number; precheck_url?: string },
+	body: { enabled?: boolean; monthly_budget_usd?: number; disable_after_failures?: number; precheck_url?: string; notify?: string },
 ): Promise<CronSession> {
 	return apiCall(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}`, {
 		method: "PATCH",

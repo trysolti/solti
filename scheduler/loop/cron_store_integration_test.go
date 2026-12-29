@@ -227,12 +227,9 @@ func TestPGCronPersistentVolumeReuse(t *testing.T) {
 	}
 }
 
-// claimOne reloads a definition row (test helper).
+// claimOne reloads a definition row (test helper) through the shared
+// scheduler projection scan.
 func (s *PGStore) claimOne(ctx context.Context, id string) (CronDefRow, error) {
-	var d CronDefRow
-	err := s.pool.QueryRow(ctx, `SELECT `+cronDefCols+` FROM cron_agent_sessions WHERE id = $1`, id).Scan(
-		&d.ID, &d.ProjectID, &d.Name, &d.ScheduleCron, &d.ScheduleTZ, &d.Template,
-		&d.ConcurrencyPolicy, &d.WorkspaceMode, &d.WebhookURL, &d.WebhookSecret,
-		&d.Enabled, &d.NextRunAt, &d.LastRunAt, &d.SkippedCount)
-	return d, err
+	return scanCronDef(s.pool.QueryRow(ctx,
+		`SELECT `+cronDefCols+` FROM cron_agent_sessions WHERE id = $1`, id))
 }

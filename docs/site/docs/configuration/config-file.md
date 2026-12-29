@@ -67,6 +67,20 @@ redis:
 
 security:
   secrets_key_env: SOLTI_SECRETS_KEY   # env-var NAME of the AES-256-GCM session-secrets key
+
+notifications:                     # run digests & daily digest channels (§9.5)
+  slack_webhook_url: ""            # env-var NAME holding the Slack incoming-webhook URL
+  discord_webhook_url: ""          # env-var NAME holding the Discord webhook URL
+  dashboard_base_url: ""           # optional public dashboard origin for message links
+  digest_enabled: false            # daily project digest on/off
+  digest_hour: 14                  # UTC hour [0,23] the daily digest fires
+  smtp:                            # optional email relay for digests
+    host: ""
+    port: 587
+    username_env: ""               # env-var NAME of the SMTP username
+    password_env: ""               # env-var NAME of the SMTP password; never inline
+    from: ""
+    starttls: true
 ```
 
 ## Key notes
@@ -82,6 +96,7 @@ security:
 | `auth.oidc.*` | Secrets are referenced by env-var name, never inlined. |
 | `gateway` / `redis` / `server.public_url` | Additive keys carried by the implementation; see comments in `internal/config/config.go`. |
 | `security.secrets_key_env` | Session `env` values are sealed at rest with AES-256-GCM using this key. |
+| `notifications.*` | Slack/Discord webhook URLs and SMTP credentials are referenced by env-var NAME (the secret never sits in the config file); the scheduler disables a channel (with a warning) when its env var is unset. `digest_enabled` + `digest_hour` drive the daily project digest; see [Cron agent sessions](../concepts/cron-agent-sessions#run-digests--notifications). |
 
 ## Boot fail-fast rules (`Config.Validate`)
 
@@ -97,6 +112,7 @@ The control plane refuses to start when:
 - `router.kind: scarcity_intra_cloud` lacks `router.scarcity.base_url` or `router.scarcity.api_key_env`;
 - `cost.price_table` is neither `bundled` nor `url:<json-url>`.
 - `cost.model_price_table` is neither `bundled` nor `url:<json-url>`.
+- `notifications.digest_hour` is outside `[0, 23]`, or `notifications.smtp.host` is set without `notifications.smtp.from`.
 
 `deployment.cloud` may be left unset — boot succeeds, but any provider-dependent operation refuses to run without it (compose defaults it to `fake` so the smoke stack boots).
 

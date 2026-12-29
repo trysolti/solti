@@ -83,7 +83,7 @@ func TestPGCronBudgetGuardrailColumns(t *testing.T) {
 	}
 
 	// Skipped ticks land state='skipped' rows with the skip_reason.
-	if err := store.InsertSkippedCronRun(ctx, defID, "precheck"); err != nil {
+	if _, err := store.InsertSkippedCronRun(ctx, defID, "precheck"); err != nil {
 		t.Fatalf("InsertSkippedCronRun: %v", err)
 	}
 	var skipReason *string
@@ -150,7 +150,7 @@ func TestPGCronMonthToDateSpend(t *testing.T) {
 	lastMonth := monthStart.AddDate(0, -1, -2)
 	spawn("", "", &lastMonth, nil, "", "")
 
-	if err := store.InsertSkippedCronRun(ctx, defID, "budget"); err != nil {
+	if _, err := store.InsertSkippedCronRun(ctx, defID, "budget"); err != nil {
 		t.Fatalf("InsertSkippedCronRun: %v", err)
 	}
 

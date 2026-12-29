@@ -68,6 +68,17 @@ These are the names read by `Config.applyEnvOverrides()` in `internal/config/con
 | `SOLTI_GATEWAY_PUBLIC_WS_URL` | `gateway.public_ws_url` |
 | `SOLTI_REDIS_ADDR` | `redis.addr` |
 | `SOLTI_SECURITY_SECRETS_KEY_ENV` | `security.secrets_key_env` |
+| `SOLTI_NOTIFICATIONS_SLACK_WEBHOOK_URL` | `notifications.slack_webhook_url` |
+| `SOLTI_NOTIFICATIONS_DISCORD_WEBHOOK_URL` | `notifications.discord_webhook_url` |
+| `SOLTI_NOTIFICATIONS_DASHBOARD_BASE_URL` | `notifications.dashboard_base_url` |
+| `SOLTI_NOTIFICATIONS_DIGEST_ENABLED` | `notifications.digest_enabled` |
+| `SOLTI_NOTIFICATIONS_DIGEST_HOUR` | `notifications.digest_hour` |
+| `SOLTI_NOTIFICATIONS_SMTP_HOST` | `notifications.smtp.host` |
+| `SOLTI_NOTIFICATIONS_SMTP_PORT` | `notifications.smtp.port` |
+| `SOLTI_NOTIFICATIONS_SMTP_USERNAME_ENV` | `notifications.smtp.username_env` |
+| `SOLTI_NOTIFICATIONS_SMTP_PASSWORD_ENV` | `notifications.smtp.password_env` |
+| `SOLTI_NOTIFICATIONS_SMTP_FROM` | `notifications.smtp.from` |
+| `SOLTI_NOTIFICATIONS_SMTP_STARTTLS` | `notifications.smtp.starttls` |
 
 ## Secret values themselves
 
@@ -76,6 +87,7 @@ The values behind env-var *names* come from the environment at runtime:
 - `SOLTI_JWT_SECRET` — HS256 signing secret (the default name; rename via `auth.jwt_secret_env`). Compose/Helm provide a dev default / generated value; local runs must export it.
 - `SOLTI_SECRETS_KEY` — AES-256-GCM key sealing session `env` at rest (default name; rename via `security.secrets_key_env`).
 - The Scarcity router key — whatever env name `router.scarcity.api_key_env` points at.
+- The notification channel secrets — the env names `notifications.slack_webhook_url` / `notifications.discord_webhook_url` point at (hold the Slack/Discord incoming-webhook URLs), and whatever env names `notifications.smtp.username_env` / `notifications.smtp.password_env` point at (SMTP credentials). Webhook URLs are never logged by the senders.
 
 ## Deployment-packaged variables
 

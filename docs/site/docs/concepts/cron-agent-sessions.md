@@ -83,6 +83,65 @@ Skipped ticks land `state: skipped` run rows with the `skip_reason` (`precheck` 
 
 Policy events (`cron_precheck_blocked`, `cron_budget_exceeded`, `cron_disabled_failures`) are delivered to `webhook_url` with the same HMAC signature and retry ladder as completion events.
 
+## Run digests & notifications
+
+Every finished (or skipped) run writes a **summary artifact** to the run row — exposed as `summary` on the runs endpoints:
+
+```json
+{
+  "last_assistant_message": "all 42 objects cleaned",
+  "exit_state": "failed",
+  "exit_reason": "budget_exceeded",
+  "failure_reason": "budget_exceeded",
+  "duration_s": 312,
+  "cost": { "vm_usd": 0.036, "tokens_usd": 0.011, "total_usd": 0.047, "tokens_provenance": "measured" },
+  "agent_session_id": "...",
+  "skip_reason": "",
+  "links": { "transcript": "cron-runs/{runId}/chat.jsonl", "cron_run": "..." }
+}
+```
+
+`last_assistant_message` is the text of the last assistant message in the run transcript (image/file blocks never appear). The transcript link is the `chat.jsonl` object key relative to the project workspace root — the same object the transcript endpoint presigns.
+
+Each definition also carries a **notify policy** (`notify`, default `failure_only`) that controls immediate pushes of these digests to the deployment's notification channels (see [Notifications](#notifications)):
+
+| `notify` | Pushes |
+| --- | --- |
+| `always` | Every terminal event: completions, failures, skipped ticks, auto-disable. |
+| `failure_only` (default) | Everything but a clean completion — failures, skipped ticks, auto-disable. |
+| `off` | Nothing (the signed `webhook_url` still fires if configured). |
+
+### Notifications
+
+Run digests and the daily digest go to the deployment-level channels configured under `notifications:` (Slack incoming webhook, Discord webhook, SMTP). Webhook URLs and SMTP credentials are referenced by **env-var name** — the secret itself never sits in the config file:
+
+```yaml
+notifications:
+  slack_webhook_url: SLACK_WEBHOOK_URL      # name of the env var holding the URL
+  discord_webhook_url: DISCORD_WEBHOOK_URL  # name of the env var holding the URL
+  dashboard_base_url: https://solti.example.com   # optional; adds a dashboard link to messages
+  digest_enabled: true
+  digest_hour: 14                            # UTC hour for the daily project digest
+  smtp:
+    host: smtp.example.com
+    port: 587
+    username_env: SMTP_USERNAME              # env-var names, never inline
+    password_env: SMTP_PASSWORD
+    from: digests@example.com
+    starttls: true
+```
+
+A run digest message is compact and mono-friendly (Slack mrkdwn / Discord markdown), e.g.:
+
+> **acme/nightly-cleanup — failed**
+> exit: budget_exceeded
+> duration: 312s
+> est. cost: $0.0470 (vm $0.0360 + tokens $0.0110, tokens measured)
+> last: cleanup stopped at the budget guardrail
+> open in dashboard
+
+The **daily project digest** fires once per UTC day at `notifications.digest_hour` when `digest_enabled: true`: yesterday's runs (counts by state incl. skipped + skip reasons), total estimated cost, and up to five one-line failure summaries, sent to the same channels. Delivery is deduplicated per project per day, so scheduler restarts never double-send.
+
 ## REST surface
 
 Under `/v1` with Bearer JWT or `sk_` key auth:

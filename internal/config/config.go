@@ -49,6 +49,13 @@ type Config struct {
 	// broker block): the credential broker (§7.6, W13). mode none keeps
 	// deployments reference-resolution-only.
 	Broker BrokerConfig `yaml:"broker"`
+	// Notifications is the run-digest/notification channels block
+	// (§9.5, W14). Secret values (webhook URLs, SMTP credentials) use
+	// env-var-NAME indirection: the config value names the env var that
+	// holds the secret; the secret itself is never inlined in config or
+	// logs. The generic HMAC webhook channel is the per-cron §9.1
+	// webhook (not configured here).
+	Notifications NotificationsConfig `yaml:"notifications"`
 }
 
 // ServerConfig carries listen address and the Postgres DSN.
@@ -108,6 +115,10 @@ const (
 	BrokerModeNone    = "none"
 	BrokerModeHostIAM = "host_iam"
 )
+
+// DefaultDigestHour is the notifications.digest_hour default (§9.5
+// daily project digest, W14): 14:00 UTC.
+const DefaultDigestHour = 14
 
 // StorageConfig mirrors the storage: block (§3.1, §3.3). builtin = the
 // Compose/Helm bundled MinIO exposed as s3compat; external providers use
@@ -221,6 +232,32 @@ type BrokerAzureKeyVaultSource struct {
 	TokenEnv string `yaml:"token_env"`
 }
 
+// NotificationsConfig is the notifications block (§9.5, W14): the
+// deployment-level channels for run digests and the daily project
+// digest. slack_webhook_url / discord_webhook_url / smtp.username_env
+// / smtp.password_env hold ENV-VAR NAMES (never the secret itself);
+// an empty name leaves the channel disabled. digest runs once per UTC
+// day at digest_hour (0-23) when digest_enabled.
+type NotificationsConfig struct {
+	SlackWebhookURL   string    `yaml:"slack_webhook_url"`   // env-var NAME of the Slack incoming-webhook URL
+	DiscordWebhookURL string    `yaml:"discord_webhook_url"` // env-var NAME of the Discord webhook URL
+	DashboardBaseURL  string    `yaml:"dashboard_base_url"`  // public dashboard origin for digest links (optional)
+	DigestEnabled     bool      `yaml:"digest_enabled"`      // daily project digest on/off
+	DigestHour        int       `yaml:"digest_hour"`         // UTC hour [0,23] the digest fires (default 14)
+	SMTP              SMTPNotif `yaml:"smtp"`
+}
+
+// SMTPNotif is the notifications.smtp relay (§3.1). username_env /
+// password_env are env-var NAMES; never inline credentials.
+type SMTPNotif struct {
+	Host        string `yaml:"host"`
+	Port        int    `yaml:"port"` // default 587
+	UsernameEnv string `yaml:"username_env"`
+	PasswordEnv string `yaml:"password_env"`
+	From        string `yaml:"from"`
+	StartTLS    *bool  `yaml:"starttls"` // unset = true
+}
+
 // AuthConfig mirrors the auth: block of spec §3.1.
 type AuthConfig struct {
 	// PasswordLogin is *bool: unset YAML/env defaults to true (spec §3.1);
@@ -284,6 +321,16 @@ func (c *Config) Defaults() {
 	}
 	if c.Broker.Mode == "" {
 		c.Broker.Mode = BrokerModeNone
+	}
+	if c.Notifications.DigestHour == 0 {
+		c.Notifications.DigestHour = DefaultDigestHour
+	}
+	if c.Notifications.SMTP.Port == 0 {
+		c.Notifications.SMTP.Port = 587
+	}
+	if c.Notifications.SMTP.StartTLS == nil {
+		v := true
+		c.Notifications.SMTP.StartTLS = &v
 	}
 }
 
@@ -404,6 +451,12 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: broker.sources.azure_keyvault.vault_url requires token_env")
 		}
 	}
+	if c.Notifications.DigestHour < 0 || c.Notifications.DigestHour > 23 {
+		return fmt.Errorf("config: notifications.digest_hour must be within [0, 23] (UTC)")
+	}
+	if c.Notifications.SMTP.Host != "" && c.Notifications.SMTP.From == "" {
+		return fmt.Errorf("config: notifications.smtp.host requires notifications.smtp.from")
+	}
 	return nil
 }
 
@@ -434,6 +487,42 @@ func (c *Config) ScarcityAPIKey() (string, error) {
 		return "", fmt.Errorf("config: %s is not set (scarcity router key)", c.Router.Scarcity.APIKeyEnv)
 	}
 	return v, nil
+}
+
+// SlackWebhook resolves the Slack incoming-webhook URL from the env var
+// NAMED by notifications.slack_webhook_url (§9.5; secret value never
+// inlined in config). Empty name = channel disabled ("", nil).
+func (c *Config) SlackWebhook() (string, error) {
+	name := c.Notifications.SlackWebhookURL
+	if name == "" {
+		return "", nil
+	}
+	v := os.Getenv(name)
+	if v == "" {
+		return "", fmt.Errorf("config: %s is not set (notifications.slack_webhook_url names this env var)", name)
+	}
+	return v, nil
+}
+
+// DiscordWebhook resolves the Discord webhook URL from the env var
+// NAMED by notifications.discord_webhook_url (§9.5). Empty name =
+// channel disabled ("", nil).
+func (c *Config) DiscordWebhook() (string, error) {
+	name := c.Notifications.DiscordWebhookURL
+	if name == "" {
+		return "", nil
+	}
+	v := os.Getenv(name)
+	if v == "" {
+		return "", fmt.Errorf("config: %s is not set (notifications.discord_webhook_url names this env var)", name)
+	}
+	return v, nil
+}
+
+// StartTLSEnabled reports the effective notifications.smtp.starttls
+// value (default true).
+func (c *Config) StartTLSEnabled() bool {
+	return c.Notifications.SMTP.StartTLS == nil || *c.Notifications.SMTP.StartTLS
 }
 
 // Load reads the YAML file at path (optional), applies SOLTI_ env
@@ -578,6 +667,44 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("SOLTI_SECURITY_SECRETS_KEY_ENV"); v != "" {
 		c.Security.SecretsKeyEnv = v
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_SLACK_WEBHOOK_URL"); v != "" {
+		c.Notifications.SlackWebhookURL = v
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_DISCORD_WEBHOOK_URL"); v != "" {
+		c.Notifications.DiscordWebhookURL = v
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_DASHBOARD_BASE_URL"); v != "" {
+		c.Notifications.DashboardBaseURL = v
+	}
+	if os.Getenv("SOLTI_NOTIFICATIONS_DIGEST_ENABLED") != "" {
+		c.Notifications.DigestEnabled = truthy(os.Getenv("SOLTI_NOTIFICATIONS_DIGEST_ENABLED"))
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_DIGEST_HOUR"); v != "" {
+		if n := atoi(v); n >= 0 {
+			c.Notifications.DigestHour = n
+		}
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_SMTP_HOST"); v != "" {
+		c.Notifications.SMTP.Host = v
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_SMTP_PORT"); v != "" {
+		if n := atoi(v); n > 0 {
+			c.Notifications.SMTP.Port = n
+		}
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_SMTP_USERNAME_ENV"); v != "" {
+		c.Notifications.SMTP.UsernameEnv = v
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_SMTP_PASSWORD_ENV"); v != "" {
+		c.Notifications.SMTP.PasswordEnv = v
+	}
+	if v := os.Getenv("SOLTI_NOTIFICATIONS_SMTP_FROM"); v != "" {
+		c.Notifications.SMTP.From = v
+	}
+	if os.Getenv("SOLTI_NOTIFICATIONS_SMTP_STARTTLS") != "" {
+		v := truthy(os.Getenv("SOLTI_NOTIFICATIONS_SMTP_STARTTLS"))
+		c.Notifications.SMTP.StartTLS = &v
 	}
 }
 

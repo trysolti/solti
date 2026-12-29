@@ -22,6 +22,17 @@ function fmtTime(iso?: string): string {
 	return new Date(iso).toLocaleString();
 }
 
+// runSummaryCell renders the §9.5 run digest one-liner: the last
+// assistant message snippet (title attribute carries the full text).
+function runSummaryCell(r: CronRun): string {
+	const s = r.summary;
+	if (!s) return "—";
+	const text = s.last_assistant_message ?? "";
+	const snippet = text.length > 60 ? text.slice(0, 59) + "…" : text;
+	const cost = s.cost?.total_usd;
+	return snippet + (cost != null ? (snippet ? " · " : "") + `$${cost.toFixed(4)}` : "");
+}
+
 export function CronPage() {
 	const { orgId, projectId } = useParams<{ orgId: string; projectId: string }>();
 	const [sessions, setSessions] = useState<CronSession[] | null>(null);
@@ -162,6 +173,7 @@ export function CronPage() {
 									<th>State</th>
 									<th>Live state</th>
 									<th>Skip / exit reason</th>
+									<th>Summary</th>
 									<th>Started</th>
 									<th>Finished</th>
 									<th>Transcript</th>
@@ -175,6 +187,7 @@ export function CronPage() {
 										<td>{r.state}</td>
 										<td>{r.agent_session_state ?? "—"}</td>
 								<td>{r.skip_reason ?? r.exit_reason ?? ""}</td>
+										<td className="run-summary">{runSummaryCell(r)}</td>
 										<td>{fmtTime(r.started_at)}</td>
 										<td>{fmtTime(r.finished_at)}</td>
 										<td>
@@ -289,6 +302,7 @@ function CreateCronForm({
 	const [monthlyBudget, setMonthlyBudget] = useState("");
 	const [disableAfter, setDisableAfter] = useState("");
 	const [precheck, setPrecheck] = useState("");
+	const [notify, setNotify] = useState("failure_only");
 	const [busy, setBusy] = useState(false);
 
 	async function submit(e: React.FormEvent) {
@@ -309,6 +323,7 @@ function CreateCronForm({
 				monthly_budget_usd: monthlyBudget ? Number(monthlyBudget) : undefined,
 				disable_after_failures: disableAfter ? Number(disableAfter) : undefined,
 				precheck_url: precheck || undefined,
+				notify,
 				template: {
 					prompt,
 					image: image || undefined,
@@ -325,6 +340,7 @@ function CreateCronForm({
 			setMonthlyBudget("");
 			setDisableAfter("");
 			setPrecheck("");
+			setNotify("failure_only");
 			await onDone(created);
 		} catch (err) {
 			onError(err instanceof Error ? err.message : String(err));
@@ -380,6 +396,14 @@ function CreateCronForm({
 			</label>
 			<label>
 				Precheck URL <input value={precheck} onChange={(e) => setPrecheck(e.target.value)} placeholder="optional http(s) gate" />
+			</label>
+			<label>
+				Notify{" "}
+				<select aria-label="Notify" value={notify} onChange={(e) => setNotify(e.target.value)}>
+					<option value="failure_only">failure_only</option>
+					<option value="always">always</option>
+					<option value="off">off</option>
+				</select>
 			</label>
 			<button type="submit" disabled={busy}>
 				{busy ? "Creating…" : "Create"}

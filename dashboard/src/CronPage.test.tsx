@@ -220,6 +220,51 @@ describe("CronPage", () => {
 		expect(body.template.budget_usd).toBe(0.5);
 	});
 
+	it("create form posts the notify policy and runs show the §9.5 summary", async () => {
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions/cron-1/runs")) {
+				return Promise.resolve(jsonResponse([
+					{
+						...run,
+						id: "run-done",
+						state: "completed",
+						summary: {
+							last_assistant_message: "all 42 objects cleaned",
+							exit_state: "completed",
+							duration_s: 91,
+							cost: { vm_usd: 0.036, tokens_usd: 0.011, total_usd: 0.047, tokens_provenance: "measured" },
+						},
+					},
+				]));
+			}
+			if (url.includes("/cron-agent-sessions") && init?.method === "POST") {
+				return Promise.resolve(jsonResponse({ ...session }));
+			}
+			if (url.includes("/cron-agent-sessions")) {
+				return Promise.resolve(jsonResponse([session]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		fireEvent.click(screen.getByText("New cron session"));
+		fireEvent.change(screen.getByPlaceholderText("nightly-cleanup"), { target: { value: "digested" } });
+		fireEvent.change(screen.getByPlaceholderText("*/5 * * * *"), { target: { value: "0 2 * * *" } });
+		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "p" } });
+		fireEvent.change(screen.getByLabelText("Notify"), { target: { value: "always" } });
+		fireEvent.click(screen.getByText("Create"));
+		await waitFor(() => {
+			expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+		});
+		const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")![1] as RequestInit;
+		expect(JSON.parse(String(post.body)).notify).toBe("always");
+
+		// The run row shows the digest snippet + estimated cost.
+		fireEvent.click(screen.getByText("nightly"));
+		await waitFor(() => expect(screen.getByText("run-done")).toBeTruthy());
+		expect(screen.getByText(/all 42 objects cleaned · \$0\.0470/)).toBeTruthy();
+	});
+
 	it("shows the disabled banner and run skip/exit reasons", async () => {
 		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
 			const url = String(input);

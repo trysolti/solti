@@ -125,8 +125,10 @@ const (
 )
 
 // skipCronTick records one tick skipped BEFORE spawn: a state='skipped'
-// run row with the §9.4 skip_reason, skipped_count++, and the policy
-// webhook event (best-effort, same §9.1 HMAC ladder).
+// run row with the §9.4 skip_reason (plus its §9.5 summary artifact),
+// skipped_count++, the policy webhook event, and the per-cron notify
+// push (best-effort; skipped ticks are "not a clean completion" so
+// failure_only policies receive them).
 func (l *Loop) skipCronTick(ctx context.Context, def CronDefRow, reason string, ev cronPolicyEvent) {
 	ev.CronSessionID = def.ID
 	if ev.At.IsZero() {
@@ -134,8 +136,13 @@ func (l *Loop) skipCronTick(ctx context.Context, def CronDefRow, reason string, 
 	}
 	if reason != "" {
 		ev.SkipReason = reason
-		if err := l.Store.InsertSkippedCronRun(ctx, def.ID, reason); err != nil {
+		runID, err := l.Store.InsertSkippedCronRun(ctx, def.ID, reason)
+		if err != nil {
 			l.Log.Warn("skipped run row insert failed", "cron_session", def.ID, "err", err)
+		} else if summary := skippedSummary(reason, runID); summary != nil {
+			if err := l.Store.SetCronRunSummary(ctx, runID, summary); err != nil {
+				l.Log.Warn("skipped run summary store failed", "cron_session", def.ID, "err", err)
+			}
 		}
 	}
 	if err := l.Store.IncrementSkipCount(ctx, def.ID); err != nil {
@@ -144,6 +151,7 @@ func (l *Loop) skipCronTick(ctx context.Context, def CronDefRow, reason string, 
 	l.Metrics.CronSkips.Inc()
 	l.Log.Info("cron_skipped", "cron_session", def.ID, "name", def.Name, "reason", reason, "month_to_date_usd", ev.MonthToDateUSD)
 	l.notifyCronPolicyEvent(ctx, def, ev)
+	l.notifyCronRun(ctx, def.ProjectID, def.Name, def.Notify, runSummary{ExitState: "skipped", SkipReason: reason})
 }
 
 // precheckOK implements the §9.4 zero-cost gate: GET with a 10s
@@ -400,10 +408,11 @@ func (l *Loop) syncWorkspace(ctx context.Context, sess SessionRow) error {
 }
 
 // finishCronRun mirrors the terminal state into the run row (§9.2),
-// maintains the §9.4 failure_streak/auto-disable, and fires the
-// completion webhook (§9.1) — async with the 1s/10s/60s retry backoff,
-// best-effort (at-most-once after a crash; the spec prescribes "3
-// retries, then abandoned").
+// composes + stores the §9.5 summary artifact, maintains the §9.4
+// failure_streak/auto-disable, and fires the completion webhook (§9.1)
+// plus the per-cron notify push (§9.5) — async with the 1s/10s/60s
+// retry backoff, best-effort (at-most-once after a crash; the spec
+// prescribes "3 retries, then abandoned").
 func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState string) {
 	// Mirror FIRST (§9.2) so the webhook reads the final run row
 	// (started/finished_at set) — the §9.1 payload carries the true
@@ -418,6 +427,26 @@ func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState
 	}
 	if !found {
 		return
+	}
+	// §9.4: the run's estimated cost as the {vm_usd, tokens_usd,
+	// total_usd} breakdown (tokens provenance travels alongside).
+	elapsed := 0 * time.Second
+	if cc.StartedAt != nil {
+		end := l.now()
+		if cc.FinishedAt != nil {
+			end = *cc.FinishedAt
+		}
+		if end.After(*cc.StartedAt) {
+			elapsed = end.Sub(*cc.StartedAt)
+		}
+	}
+	cost := l.estimateRunCost(ctx, sess, elapsed)
+	// §9.5 summary artifact on the run row (best-effort: a transcript
+	// read hiccup degrades the message, never the run).
+	if summary := l.composeCronRunSummary(ctx, cc.ProjectID, sess, cc, terminalState, &cost); summary != nil {
+		if err := l.Store.SetCronRunSummary(ctx, cc.ID, summary); err != nil {
+			l.Log.Warn("cron run summary store", "run", cc.ID, "err", err)
+		}
 	}
 	// §9.4: consecutive-failure accounting (manual + scheduled runs
 	// both count); the auto-disable fires cron_disabled_failures once.
@@ -434,19 +463,28 @@ func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState
 			FailureStreak: streak,
 			At:            l.now(),
 		})
+		// §9.5: the auto-disable is a terminal push event for the
+		// definition's channels (suppressed by notify: off).
+		l.notifyCronRun(ctx, cc.ProjectID, cc.CronName, cc.Notify, runSummary{
+			ExitState:  "disabled",
+			ExitReason: "consecutive_failures",
+		})
 	}
 	if !cc.WebhookConfigured || cc.WebhookURL == "" {
+		l.notifyCronRunTerminal(ctx, sess, cc, terminalState, &cost)
 		return
 	}
 	if l.Sealer == nil {
 		l.Log.Warn("cron webhook skipped: SOLTI_SECRETS_KEY not configured on the scheduler (secret unsealing unavailable)", "cron_session", cc.CronSessionID, "run", cc.ID)
 		l.Metrics.CronWebhooks.WithLabelValues("skipped").Inc()
+		l.notifyCronRunTerminal(ctx, sess, cc, terminalState, &cost)
 		return
 	}
 	clear, err := l.Sealer.Open(string(cc.WebhookSecret))
 	if err != nil {
 		l.Log.Error("cron webhook secret unseal failed", "cron_session", cc.CronSessionID, "run", cc.ID, "err", err)
 		l.Metrics.CronWebhooks.WithLabelValues("error").Inc()
+		l.notifyCronRunTerminal(ctx, sess, cc, terminalState, &cost)
 		return
 	}
 	event := cronWebhookEvent{
@@ -459,6 +497,7 @@ func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState
 		StartedAt:      cc.StartedAt,
 		FinishedAt:     cc.FinishedAt,
 		CostEstimate:   sess.CostEstimate,
+		Cost:           &cost,
 	}
 	if terminalState != StateCompleted {
 		event.Event = "failed"
@@ -466,23 +505,34 @@ func (l *Loop) finishCronRun(ctx context.Context, sess SessionRow, terminalState
 	if event.StartedAt != nil && event.FinishedAt != nil {
 		event.DurationS = event.FinishedAt.Sub(*event.StartedAt).Seconds()
 	}
-	// §9.4: the run's estimated cost as the {vm_usd, tokens_usd,
-	// total_usd} breakdown (tokens provenance travels alongside).
-	elapsed := 0 * time.Second
-	if event.StartedAt != nil {
-		end := l.now()
-		if event.FinishedAt != nil {
-			end = *event.FinishedAt
-		}
-		if end.After(*event.StartedAt) {
-			elapsed = end.Sub(*event.StartedAt)
-		}
-	}
-	cost := l.estimateRunCost(ctx, sess, elapsed)
-	event.Cost = &cost
 	l.Metrics.CronWebhooks.WithLabelValues("firing").Inc()
 	// Async: the tick must not stall on the up-to-71s retry ladder.
 	go l.notifyCronWebhook(context.WithoutCancel(ctx), cc.WebhookURL, clear, event)
+	// §9.5: the per-cron notify push rides alongside the signed webhook
+	// (async too — delivery is best-effort across channels).
+	summary := runSummary{
+		ExitState:  terminalState,
+		ExitReason: exitReasonOf(sess),
+		Cost:       &cost,
+	}
+	if cc.StartedAt != nil && cc.FinishedAt != nil && cc.FinishedAt.After(*cc.StartedAt) {
+		summary.DurationS = cc.FinishedAt.Sub(*cc.StartedAt).Seconds()
+	}
+	go l.notifyCronRun(context.WithoutCancel(ctx), cc.ProjectID, cc.CronName, cc.Notify, summary)
+}
+
+// notifyCronRunTerminal is the §9.5 push on the no-signed-webhook
+// paths of finishCronRun (synchronous — nothing else is pending).
+func (l *Loop) notifyCronRunTerminal(ctx context.Context, sess SessionRow, cc CronRunContext, terminalState string, cost *runCost) {
+	summary := runSummary{
+		ExitState:  terminalState,
+		ExitReason: exitReasonOf(sess),
+		Cost:       cost,
+	}
+	if cc.StartedAt != nil && cc.FinishedAt != nil && cc.FinishedAt.After(*cc.StartedAt) {
+		summary.DurationS = cc.FinishedAt.Sub(*cc.StartedAt).Seconds()
+	}
+	l.notifyCronRun(ctx, cc.ProjectID, cc.CronName, cc.Notify, summary)
 }
 
 // activeStates lists every §7.1 non-terminal, non-tearing-down state.

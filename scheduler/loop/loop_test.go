@@ -37,7 +37,12 @@ type memStore struct {
 	volumeCron     map[string]string // volume id → cron session id (persistent)
 	workspaceOf    map[string]json.RawMessage
 	skipReasons    map[string]string // skipped run id → §9.4 skip_reason
-	nextInsert     int
+
+	// W14 §9.5 double state.
+	runSummaries map[string]json.RawMessage
+	projectNames map[string]string
+	digestDays   map[string]bool
+	nextInsert   int
 }
 
 func newMemStore(sess ...SessionRow) *memStore {

@@ -36,6 +36,8 @@ type Set struct {
 	CronSkips    prometheus.Counter
 	CronWebhooks *prometheus.CounterVec
 	BudgetStops  prometheus.Counter
+	// W14 §9.5 daily project digests delivered.
+	DigestsSent prometheus.Counter
 	// Session-gateway tunnel surface (§7.3, §10.2): live rooms,
 	// viewer/worker connections (tunnel-count metric for the HPA),
 	// relayed frames, and the Redis bridge traffic.
@@ -113,6 +115,10 @@ func New() *Set {
 		Name: "solti_budget_stops_total",
 		Help: "Sessions stopped by the budget guardrail at a turn boundary (§9.4, W12).",
 	})
+	s.DigestsSent = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_digests_sent_total",
+		Help: "Daily project digests delivered to the notification channels (§9.5, W14).",
+	})
 	s.GatewayRooms = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "solti_gateway_sessions",
 		Help: "Live tunnel rooms (sessions with at least one participant, §7.3).",
@@ -159,6 +165,7 @@ func New() *Set {
 		s.CronSpawns,
 		s.CronSkips,
 		s.CronWebhooks,
+		s.DigestsSent,
 		s.GatewayRooms,
 		s.GatewayViewers,
 		s.GatewayWorkers,
