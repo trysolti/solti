@@ -257,3 +257,44 @@ func TestFixturesAreJSONObjects(t *testing.T) {
 		}
 	}
 }
+
+// Tier-2 (§7.5 interactive): the host invocation + container env.
+
+func TestBuildTier2Invocation(t *testing.T) {
+	// §6.3 entrypoint override wins verbatim, never print-mode.
+	inv := BuildTier2Invocation(PresetPi, SessionSpec{Entrypoint: []string{"node", "custom-host.mjs"}, Args: []string{"--x"}})
+	if len(inv.Entrypoint) != 2 || inv.Entrypoint[1] != "custom-host.mjs" || inv.PrintMode {
+		t.Fatalf("override invocation = %+v", inv)
+	}
+	// Reference image (pi preset) → the shipped tier-2 host.
+	inv = BuildTier2Invocation(PresetPi, SessionSpec{})
+	if inv.Entrypoint[0] != "node" || inv.Entrypoint[1] != "/opt/solti/host/host.mjs" || inv.PrintMode {
+		t.Fatalf("reference host invocation = %+v", inv)
+	}
+	// Other images keep their own ENTRYPOINT (SOLTI_TIER2 convention).
+	inv = BuildTier2Invocation(PresetGeneric, SessionSpec{})
+	if inv.Entrypoint != nil || inv.PrintMode {
+		t.Fatalf("generic invocation = %+v", inv)
+	}
+}
+
+func TestTier2RequestedAndEnv(t *testing.T) {
+	if Tier2Requested(SessionSpec{}) || Tier2Requested(SessionSpec{Tier: "auto"}) {
+		t.Fatalf("auto must not request tier 2")
+	}
+	if !Tier2Requested(SessionSpec{Tier: "interactive"}) {
+		t.Fatalf("interactive must request tier 2")
+	}
+	env := tier2ContainerEnv(SessionSpec{
+		Env:           map[string]string{"K": "v"},
+		ModelProvider: "openai",
+		Model:         "gpt-4.1",
+	}, "hello")
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "SOLTI_TIER2=1") ||
+		!strings.Contains(joined, "SOLTI_SESSION_MODEL=openai/gpt-4.1") ||
+		!strings.Contains(joined, "SOLTI_PROMPT=hello") ||
+		!strings.Contains(joined, "K=v") {
+		t.Fatalf("tier-2 env = %v", env)
+	}
+}

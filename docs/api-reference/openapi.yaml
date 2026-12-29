@@ -1376,11 +1376,22 @@ components:
           type: number
           description: Optional per-run spend cap, combined VM + tokens (§6.3, §9.4). The scheduler checks it at spawn and at TURN BOUNDARIES only (never mid-turn); an over-budget run ends failed with exit reason `budget_exceeded`. Must be > 0 when set. Applies to manual and cron sessions.
           exclusiveMinimum: 0
+        tier:
+          type: string
+          description: |
+            §7.5 contract ladder opt-in (W16). `auto` (default) runs the tier 0/1
+            stdio harness with the tier-2 step-down armed (a container-emitted
+            `session.state` frame flips the run into interactive frame routing);
+            `interactive` spawns the tier-2 chat host from the start (the harness
+            sets `SOLTI_TIER2=1` and keeps stdin open) so viewers can chat
+            mid-run. The reference agent image ships the host; other images must
+            react to `SOLTI_TIER2` in their own entrypoint convention.
+          enum: [auto, interactive]
       additionalProperties: false
     StoredTemplate:
       type: object
       description: Template as stored/returned — all fields are always present, and `env` is replaced by the sealed envelope.
-      required: [prompt, system_prompt, model_provider, model, image, entrypoint, args, vm, env, timeout_seconds]
+      required: [prompt, system_prompt, model_provider, model, image, entrypoint, args, vm, env, timeout_seconds, tier]
       properties:
         prompt:
           type: string
@@ -1418,6 +1429,10 @@ components:
         budget_usd:
           type: number
           description: Per-run spend cap (§9.4); `0` when unset.
+        tier:
+          type: string
+          description: §7.5 contract-ladder tier (`auto` default, `interactive` tier-2 chat); empty string when the create request omitted it.
+          enum: [auto, interactive, '']
       additionalProperties: false
     SessionState:
       type: string

@@ -256,6 +256,60 @@ export function createAgentSession(orgId: string, projectId: string, input: Agen
 	});
 }
 
+// --- Tier-2 viewer chat (§7.5 contract ladder tier 2, protocol v2) ---
+//
+// The dashboard connects to the §7.3 viewer relay (same origin `/view`,
+// nginx proxies to the session-gateway) with `?session=<id>` and the
+// access JWT; frames are the §7.5 chat records relayed end-to-end
+// between the viewer and the in-container tier-2 host. The harness
+// assigns seqs (message.completed = the next chat.jsonl line), serves
+// `sync {fromSeq}` replays from the transcript, and answers ping.
+
+export const CHAT_PROTOCOL_VERSION = 2;
+
+export type ChatBlock =
+	| { type: "text"; text: string }
+	| { type: "image"; ref: string; mime?: string }
+	| { type: "file"; ref: string; name?: string };
+
+export interface ChatUsage {
+	input: number;
+	output: number;
+	cacheRead?: number;
+	cacheWrite?: number;
+	reasoning?: number;
+	totalTokens: number;
+	cost?: { total: number; totalFromProvider?: boolean };
+	provenance: "measured" | "estimated";
+}
+
+export type ChatFrame =
+	| { type: "session.state"; status: string; turnState?: string; idleDeadlineAt?: string; model?: string; protocol_version?: number; chat_format_version?: number }
+	| { type: "message.accepted"; seq: number }
+	| { type: "message.delta"; seq: number; delta: string }
+	| { type: "message.completed"; seq: number; role: "user" | "assistant"; content: { blocks: ChatBlock[] }; usage: ChatUsage | null }
+	| { type: "tool.update"; seq: number; tool: string; phase: "start" | "update" | "end"; summary?: string }
+	| { type: "usage"; scope?: string; input?: number; output?: number; totalTokens?: number; provenance?: string }
+	| { type: "pong" }
+	| { type: "error"; code: string; message: string };
+
+export function parseChatFrame(raw: string): ChatFrame | null {
+	try {
+		const frame = JSON.parse(raw) as ChatFrame;
+		return typeof frame.type === "string" ? frame : null;
+	} catch {
+		return null;
+	}
+}
+
+// viewerChatSocketURL builds the §7.3 viewer relay URL for one session
+// (browser WebSocket cannot set Authorization headers → ?token=, the
+// documented gateway fallback).
+export function viewerChatSocketURL(sessionId: string, token: string): string {
+	const proto = location.protocol === "https:" ? "wss" : "ws";
+	return `${proto}://${location.host}/view?session=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(token)}`;
+}
+
 // parseListField accepts a JSON array string or a comma-separated list
 // (the §6.3 entrypoint/args overrides are string arrays).
 export function parseListField(raw: string): string[] | undefined {

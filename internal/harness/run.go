@@ -74,27 +74,50 @@ func (u *usageReporter) observe(events []AgentEvent) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for _, ev := range events {
-		if ev.Usage != nil {
-			u.report.Input += ev.Usage.Input
-			u.report.Output += ev.Usage.Output
-			u.report.CacheRead += ev.Usage.CacheRead
-			u.report.CacheWrite += ev.Usage.CacheWrite
-			if ev.Usage.TotalTokens == 0 {
-				u.report.TotalTokens += ev.Usage.Input + ev.Usage.Output + ev.Usage.CacheRead + ev.Usage.CacheWrite
-			} else {
-				u.report.TotalTokens += ev.Usage.TotalTokens
-			}
-			if ev.Usage.Provenance != ProvenanceMeasured {
-				u.report.Provenance = ProvenanceEstimated
-			} else if !u.counted {
-				u.report.Provenance = ProvenanceMeasured
-			}
-			u.counted = true
-		}
+		u.foldUsage(ev.Usage)
 		if ev.Kind == "turn_end" {
 			u.report.TurnsCompleted++
 		}
 	}
+}
+
+// observeMessageUsage folds one tier-2 host-reported per-message usage
+// (§7.5 shape) into the cumulative snapshot — the same aggregation the
+// tier 0/1 parser path uses, so §9.4 budgets behave identically.
+func (u *usageReporter) observeMessageUsage(usage *Usage) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.foldUsage(usage)
+}
+
+// observeTurnCompleted bumps the completed-turn counter for a tier-2
+// turn boundary signalled by the host's usage frame (scope "turn").
+func (u *usageReporter) observeTurnCompleted() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.report.TurnsCompleted++
+}
+
+// foldUsage is the shared aggregation core (caller holds mu).
+func (u *usageReporter) foldUsage(usage *Usage) {
+	if usage == nil {
+		return
+	}
+	u.report.Input += usage.Input
+	u.report.Output += usage.Output
+	u.report.CacheRead += usage.CacheRead
+	u.report.CacheWrite += usage.CacheWrite
+	if usage.TotalTokens == 0 {
+		u.report.TotalTokens += usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite
+	} else {
+		u.report.TotalTokens += usage.TotalTokens
+	}
+	if usage.Provenance != ProvenanceMeasured {
+		u.report.Provenance = ProvenanceEstimated
+	} else if !u.counted {
+		u.report.Provenance = ProvenanceMeasured
+	}
+	u.counted = true
 }
 
 // snapshot returns the current cumulative report (zero-usage runs are
@@ -231,6 +254,18 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	defer tf.Close()
 	tr := NewTranscript(tf)
 
+	// Tier 2 (§7.5 interactive): template opted in via `tier:
+	// "interactive"` → the harness steps down from stdio driving for
+	// the whole run and routes the chat contract end-to-end (detection
+	// trigger 1; trigger 2 — the runtime session.state frame — arms the
+	// auto step-down below).
+	if Tier2Requested(spec) {
+		return RunTier2(ctx, opts, spec, tier2Resources{
+			Bundle: bundle, CB: cb, Tunnel: tunnel, Transcript: tr,
+			TF: tf, Workspace: workspace, Arts: arts,
+		}, log)
+	}
+
 	// Preset + invocation (§6.3 override wins; presets need 0 config).
 	preset := DetectPreset(spec.Image, spec.Entrypoint)
 	invocation := BuildInvocation(preset, spec)
@@ -279,10 +314,19 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	parser := NewParser(preset, prompt)
 	// W12 (§7.5/§9.4): cumulative usage reported on turn boundaries.
 	usage := newUsageReporter(cb, log)
-	type flusher func(events []AgentEvent)
+	// Turn state mirrors into §7.3 heartbeats (§8 idle-kill): true from
+	// spawn in tier 0/1 (one long turn); the tier-2 tap corrects it from
+	// host session.state frames after an auto step-down.
+	var turnRunning atomic.Bool
+	turnRunning.Store(true)
+	// Tier-2 auto step-down (§7.5 detection trigger 2): the FIRST
+	// session.state frame from the container process flips the loop
+	// into tier-2 frame routing. Until then (and for plain tier 0/1)
+	// the parser owns stdout.
+	var stepDown *tier2Tap // guarded by pendingMu; nil = tier 0/1 mode
+	var stdinTimer *time.Timer
+	var container *Container // set by StartContainer below (onLine closes over it)
 	flush := func(events []AgentEvent) {
-		pendingMu.Lock()
-		defer pendingMu.Unlock()
 		applyEvents(ctx, tr, arts, log, events)
 		usage.observe(events)
 		for _, ev := range events {
@@ -293,10 +337,28 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	}
 	onLine := func(line string) {
 		tunnelSend(tunnel, line)
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		if stepDown != nil {
+			stepDown.OnHostLine(line)
+			return
+		}
+		if isSessionStateFrame(line) {
+			log.Info("tier-2 session.state frame detected; stepping down from stdio driving (auto)")
+			if stdinTimer != nil {
+				stdinTimer.Stop()
+			}
+			stepDown = newTier2Tap(tr, arts, usage, tunnel, &turnRunning, workspace, filepath.Join(workspace, transcriptFileName), spec.Model, log)
+			if container != nil {
+				stepDown.setHost(container.Stdin())
+			}
+			stepDown.OnHostLine(line)
+			return
+		}
 		flush(parser.Feed(line))
 	}
 
-	container, spawnErr := StartContainer(ctx, cfg, log, onLine)
+	container, spawnErr := startContainerFn(ctx, cfg, log, onLine)
 	exitState, exitErr := "completed", ""
 	if spawnErr != nil {
 		exitState, exitErr = "failed", spawnErr.Error()
@@ -307,29 +369,50 @@ func Run(ctx context.Context, opts Options) (string, error) {
 			log.Warn("stdin prompt write failed", "err", err)
 		}
 		if invocation.PrintMode {
-			if err := container.CloseStdin(); err != nil {
-				log.Warn("stdin close failed", "err", err)
-			}
+			// Print-mode stdin close, deferred by the tier-2 detection
+			// window so an auto-mode container that self-upgrades keeps
+			// a usable stdin (§7.5; tier 0/1 agents already have the
+			// prompt bytes — the delayed EOF only postpones their start
+			// by ≤ Tier2DetectWindow).
+			timer := time.AfterFunc(Tier2DetectWindow, func() {
+				pendingMu.Lock()
+				stepped := stepDown != nil
+				pendingMu.Unlock()
+				if !stepped {
+					if err := container.CloseStdin(); err != nil {
+						log.Warn("stdin close failed", "err", err)
+					}
+				}
+			})
+			pendingMu.Lock()
+			stdinTimer = timer
+			pendingMu.Unlock()
 		}
 		// Background pumps: heartbeats, transcript sync, log batching,
 		// tunnel event loop (dispatch → stdin or queued).
 		hbCtx, hbCancel := context.WithCancel(ctx)
-		var turnRunning atomic.Bool
-		turnRunning.Store(true)
 		var wg sync.WaitGroup
 		logs := newLogBatcher(cb, log)
 		wg.Add(3)
 		go pumpHeartbeats(hbCtx, cb, tunnel, &turnRunning, log, &wg)
 		go pumpTranscriptSync(hbCtx, cb, tf, bundle.ChatLogPut, log, &wg)
 		go pumpLogs(hbCtx, logs, LogFlushInterval, &wg)
-		go pumpTunnelEvents(hbCtx, tunnel, container, tr, logs)
+		go pumpTunnelEvents(hbCtx, tunnel, container, tr, logs, &pendingMu, &stepDown)
 
 		waitErr := container.Wait()
 		turnRunning.Store(false)
 		hbCancel()
 		wg.Wait()
 		logs.Flush()
-		flush(parser.Finalize())
+		pendingMu.Lock()
+		stepped := stepDown != nil
+		pendingMu.Unlock()
+		if !stepped {
+			// Tier 0/1 only: flush the parser's tail. After a tier-2
+			// step-down the host owns finalization — parser-tail flush
+			// would duplicate pre-detection noise as a transcript line.
+			flush(parser.Finalize())
+		}
 		usage.reportFinal(ctx)
 
 		switch {
@@ -505,8 +588,10 @@ func pumpLogs(ctx context.Context, logs *logBatcher, interval time.Duration, wg 
 
 // pumpTunnelEvents consumes inbound tunnel frames: viewer payloads →
 // container stdin (tier-0 chat), solti:dispatch → stdin when open or a
-// transcript user line when the run is print-mode (stdin closed).
-func pumpTunnelEvents(ctx context.Context, tunnel *Tunnel, c *Container, tr *Transcript, logs *logBatcher) {
+// transcript user line when the run is print-mode (stdin closed). After
+// an auto tier-2 step-down (*stepDown non-nil, guarded by pendingMu)
+// frames route through the tap instead.
+func pumpTunnelEvents(ctx context.Context, tunnel *Tunnel, c *Container, tr *Transcript, logs *logBatcher, pendingMu *sync.Mutex, stepDown **tier2Tap) {
 	if tunnel == nil {
 		return
 	}
@@ -523,7 +608,17 @@ func pumpTunnelEvents(ctx context.Context, tunnel *Tunnel, c *Container, tr *Tra
 		}
 		switch ev.Kind {
 		case "dispatch":
-			if c == nil {
+			pendingMu.Lock()
+			tap := *stepDown
+			pendingMu.Unlock()
+			if tap != nil {
+				if ev.Prompt != "" {
+					tap.Send(ev.Prompt)
+					logs.Add("solti:dispatch prompt delivered to tier-2 host (run " + ev.RunID + ")")
+				}
+				continue
+			}
+			if c == nil || ev.Prompt == "" {
 				continue
 			}
 			_, _ = fmt.Fprintf(c.Stdin(), "%s\n", ev.Prompt)
@@ -532,6 +627,13 @@ func pumpTunnelEvents(ctx context.Context, tunnel *Tunnel, c *Container, tr *Tra
 				logs.Add("dispatch transcript append failed: " + err.Error())
 			}
 		case "payload":
+			pendingMu.Lock()
+			tap := *stepDown
+			pendingMu.Unlock()
+			if tap != nil {
+				tap.RouteViewerPayload(ev.Payload)
+				continue
+			}
 			if c == nil {
 				continue
 			}

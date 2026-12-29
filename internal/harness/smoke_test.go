@@ -54,6 +54,9 @@ type fakeAPI struct {
 	works        []byte
 	artifactRefs []string
 	starts       int
+	metrics      []map[string]any
+	heartbeats   []map[string]any
+	artifacts    map[string][]byte // ref → uploaded bytes
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -67,7 +70,41 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		fa.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("POST /internal/vm/heartbeat", ok)
+	mux.HandleFunc("POST /internal/vm/metrics", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		fa.mu.Lock()
+		fa.metrics = append(fa.metrics, body)
+		fa.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("POST /internal/vm/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		fa.mu.Lock()
+		fa.heartbeats = append(fa.heartbeats, body)
+		fa.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("POST /internal/vm/artifact", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name string `json:"name"`
+			Mime string `json:"mime"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		ref := "ws/sess/artifacts/" + req.Name
+		writeJSONMap(w, map[string]string{"put_url": fa.srv.URL + "/put/artifact?ref=" + ref, "ref": ref})
+	})
+	mux.HandleFunc("PUT /put/artifact", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		fa.mu.Lock()
+		if fa.artifacts == nil {
+			fa.artifacts = map[string][]byte{}
+		}
+		fa.artifacts[r.URL.Query().Get("ref")] = body
+		fa.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("POST /internal/vm/logs", ok)
 	mux.HandleFunc("POST /internal/vm/finish", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
@@ -78,14 +115,6 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		}
 		fa.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("POST /internal/vm/artifact", func(w http.ResponseWriter, _ *http.Request) {
-		fa.mu.Lock()
-		defer fa.mu.Unlock()
-		ref := "ws/sess/artifacts/capture-" + fmt.Sprint(len(fa.artifactRefs)) + ".png"
-		fa.artifactRefs = append(fa.artifactRefs, ref)
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]string{"put_url": fa.srv.URL + "/put/artifact", "ref": ref})
 	})
 	mux.HandleFunc("PUT /put/chat", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -122,6 +151,26 @@ func (fa *fakeAPI) workspaceSnapshot() []byte {
 	fa.mu.Lock()
 	defer fa.mu.Unlock()
 	return fa.works
+}
+
+// metricsSnapshots returns the posted §9.4 usage payloads.
+func (fa *fakeAPI) metricsSnapshots() []map[string]any {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	return append([]map[string]any{}, fa.metrics...)
+}
+
+// heartbeatBodies returns the posted heartbeat bodies (turn_running mirror).
+func (fa *fakeAPI) heartbeatBodies() []map[string]any {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	return append([]map[string]any{}, fa.heartbeats...)
+}
+
+// writeJSONMap is a tiny helper for the fake endpoints above.
+func writeJSONMap(w http.ResponseWriter, body map[string]string) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 func TestHarnessSmokeE2E(t *testing.T) {

@@ -18,6 +18,10 @@ import (
 // WorkspaceMount is the in-container mount point of the VM workspace dir.
 const WorkspaceMount = "/workspace"
 
+// startContainerFn is the container runner seam (tier-2/loop tests swap
+// it for a fake host process; production always uses StartContainer).
+var startContainerFn = StartContainer
+
 // ContainerConfig describes one session container spawn.
 type ContainerConfig struct {
 	Name         string
@@ -58,6 +62,10 @@ type Container struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stderr io.ReadCloser
+	// Test seams (nil in production): when set they replace cmd
+	// Wait/Kill so harness loops can run against a fake host process.
+	waitFn func() error
+	killFn func(ctx context.Context)
 }
 
 // StartContainer launches the container; stdout is consumed line by
@@ -114,11 +122,20 @@ func (c *Container) Stdin() io.Writer { return c.stdin }
 func (c *Container) CloseStdin() error { return c.stdin.Close() }
 
 // Wait blocks until the container exits.
-func (c *Container) Wait() error { return c.cmd.Wait() }
+func (c *Container) Wait() error {
+	if c.waitFn != nil {
+		return c.waitFn()
+	}
+	return c.cmd.Wait()
+}
 
 // Kill force-stops the container (timeout path: killing the docker CLI
 // does not stop the container itself).
 func (c *Container) Kill(ctx context.Context) {
+	if c.killFn != nil {
+		c.killFn(ctx)
+		return
+	}
 	if c.name == "" {
 		return
 	}

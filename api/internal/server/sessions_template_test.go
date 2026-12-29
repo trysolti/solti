@@ -93,3 +93,63 @@ func TestTemplateKeysInvocation(t *testing.T) {
 		t.Fatalf("templateKeys missing %v; got %v", want, keys)
 	}
 }
+
+// Tier-2 (§7.5 contract ladder, W16): the template `tier` field.
+
+func TestValidateTemplateTier(t *testing.T) {
+	for _, ok := range []string{"", "auto", "interactive", "Interactive"} {
+		if msg := validateTemplateTier(agentSessionTemplate{Tier: ok}); msg != "" {
+			t.Fatalf("tier %q rejected: %s", ok, msg)
+		}
+	}
+	for _, bad := range []string{"tier2", "chat", "2"} {
+		if msg := validateTemplateTier(agentSessionTemplate{Tier: bad}); msg == "" {
+			t.Fatalf("tier %q accepted", bad)
+		}
+	}
+}
+
+func TestSealTemplateCarriesTier(t *testing.T) {
+	sealer, err := secretsbox.New([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("sealer: %v", err)
+	}
+	stored, err := sealTemplate(context.Background(), sealer, agentSessionTemplate{Prompt: "hi", Tier: "interactive"})
+	if err != nil {
+		t.Fatalf("sealTemplate: %v", err)
+	}
+	var wire struct {
+		Tier string `json:"tier"`
+	}
+	if err := json.Unmarshal(stored, &wire); err != nil {
+		t.Fatalf("stored template: %v", err)
+	}
+	if wire.Tier != "interactive" {
+		t.Fatalf("tier lost in sealTemplate: %s", stored)
+	}
+	// Unset tier stores as "" (the stored template carries all fields,
+	// matching the StoredTemplate contract).
+	stored, err = sealTemplate(context.Background(), sealer, agentSessionTemplate{Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("sealTemplate: %v", err)
+	}
+	var unset struct {
+		Tier string `json:"tier"`
+	}
+	if err := json.Unmarshal(stored, &unset); err != nil || unset.Tier != "" {
+		t.Fatalf("unset tier = %q (%v)", unset.Tier, err)
+	}
+}
+
+func TestTemplateKeysTier(t *testing.T) {
+	keys := templateKeys(agentSessionTemplate{Prompt: "p", Tier: "interactive"})
+	found := false
+	for _, k := range keys {
+		if k == "tier" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("tier missing from template keys: %v", keys)
+	}
+}

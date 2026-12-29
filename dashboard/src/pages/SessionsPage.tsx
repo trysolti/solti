@@ -3,7 +3,7 @@
 // session" form POSTing the §6.2 template to POST .../agent-sessions.
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
 	createAgentSession,
 	listAgentSessions,
@@ -79,7 +79,9 @@ export function SessionsPage() {
 					<tbody>
 						{sessions.map((s) => (
 							<tr key={s.id} data-session-id={s.id}>
-								<td>{s.id}</td>
+								<td>
+									<Link to={`/org/${orgId}/project/${projectId}/sessions/${s.id}`}>{s.id}</Link>
+								</td>
 								<td className="session-state">{s.state}</td>
 								<td>{s.template?.prompt ?? ""}</td>
 								<td>{fmtTime(s.created_at)}</td>

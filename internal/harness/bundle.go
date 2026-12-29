@@ -36,7 +36,8 @@ type SessionSpec struct {
 	Args           []string // §6.3 docker CMD override
 	Env            map[string]string
 	TimeoutSeconds int
-	CronLinked     bool // cron-linked session: prompt arrives via solti:dispatch (§9.1)
+	Tier           string // §7.5 contract ladder: ""/auto (tier 0/1) | interactive (tier 2)
+	CronLinked     bool   // cron-linked session: prompt arrives via solti:dispatch (§9.1)
 }
 
 // Bundle is the §7.2 step-3 payload (mirror of the API's
@@ -86,6 +87,7 @@ func (b *Bundle) SessionSpec() (SessionSpec, error) {
 		Args           []string        `json:"args"`
 		Env            json.RawMessage `json:"env"`
 		TimeoutSeconds int             `json:"timeout_seconds"`
+		Tier           string          `json:"tier"`
 		Cron           *struct {
 			SessionID string `json:"session_id"`
 			RunID     string `json:"run_id"`
@@ -104,6 +106,7 @@ func (b *Bundle) SessionSpec() (SessionSpec, error) {
 		Args:           wire.Args,
 		Env:            resolveEnv(wire.Env),
 		TimeoutSeconds: wire.TimeoutSeconds,
+		Tier:           wire.Tier,
 		CronLinked:     wire.Cron != nil && wire.Cron.SessionID != "" && wire.Cron.RunID != "",
 	}
 	return spec, nil

@@ -11,7 +11,8 @@
 FROM node:22-bookworm-slim
 
 # Pinned pi release (@earendil-works/pi-coding-agent). Bump deliberately;
-# the harness parses pi's --mode json stream (verified against this pin).
+# the harness parses pi's --mode json stream (verified against this pin)
+# and the tier-2 host's SDK adapter targets this surface.
 ARG PI_VERSION=1.5.2
 
 RUN apt-get update \
@@ -19,6 +20,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g --silent "@earendil-works/pi-coding-agent@${PI_VERSION}" \
     && npm cache clean --force
+
+# Solti tier-2 chat host (§7.5 contract ladder tier 2): the in-container
+# process viewer chat records route to when a template opts in with
+# `tier: "interactive"` (the harness sets SOLTI_TIER2=1 and invokes this
+# host for the reference image; stdin stays open for the whole run).
+# Zero runtime deps — plain ESM on the base node image.
+COPY host/ /opt/solti/host/
 
 # Sessions work in the harness-mounted workspace volume (§7.1).
 WORKDIR /workspace

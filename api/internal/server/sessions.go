@@ -22,10 +22,12 @@ import (
 
 // agentSessionTemplate mirrors the §6.2 template jsonb contract:
 // prompt, system_prompt, model_provider, model, image, entrypoint, args,
-// env, vm, timeout_seconds, budget_usd. entrypoint/args (W11, §6.3) are
-// docker-style overrides: users adapt the INVOCATION, not the image.
-// budget_usd (W12, §6.3/§9.4) is the per-run combined VM+token spend
-// cap, enforced at turn boundaries; applies to manual + cron runs.
+// env, vm, timeout_seconds, budget_usd, tier. entrypoint/args (W11,
+// §6.3) are docker-style overrides: users adapt the INVOCATION, not the
+// image. budget_usd (W12, §6.3/§9.4) is the per-run combined VM+token
+// spend cap, enforced at turn boundaries; applies to manual + cron
+// runs. tier (§7.5 contract ladder, W16) opts into the tier-2
+// interactive chat server; default auto keeps tier 0/1 stdio.
 type agentSessionTemplate struct {
 	Prompt         string            `json:"prompt"`
 	SystemPrompt   string            `json:"system_prompt,omitempty"`
@@ -38,6 +40,7 @@ type agentSessionTemplate struct {
 	Env            map[string]string `json:"env,omitempty"`        // sealed at rest (§12)
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 	BudgetUSD      float64           `json:"budget_usd,omitempty"` // per-run VM+token cap (§9.4); 0 = unset
+	Tier           string            `json:"tier,omitempty"`       // §7.5: "" / auto | interactive (tier 2)
 }
 
 // templateVM is the optional VM shape hint inside the template.
@@ -142,6 +145,10 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if msg := validateTemplateBudget(tpl); msg != "" {
+		writeJSON(w, http.StatusBadRequest, errJSON(msg))
+		return
+	}
+	if msg := validateTemplateTier(tpl); msg != "" {
 		writeJSON(w, http.StatusBadRequest, errJSON(msg))
 		return
 	}
@@ -391,6 +398,7 @@ func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTempl
 		"secret_refs":     secretRefs,
 		"timeout_seconds": tpl.TimeoutSeconds,
 		"budget_usd":      tpl.BudgetUSD,
+		"tier":            tpl.Tier,
 	}
 	return json.Marshal(wire)
 }
@@ -401,6 +409,21 @@ func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTempl
 func validateTemplateBudget(tpl agentSessionTemplate) string {
 	if tpl.BudgetUSD < 0 {
 		return "template.budget_usd must be > 0 when set"
+	}
+	return ""
+}
+
+// validTemplateTiers are the §7.5 contract-ladder tier values: auto
+// (default; tier 0/1 stdio with the tier-2 session.state step-down
+// armed) and interactive (tier-2 chat host from spawn, SOLTI_TIER2=1).
+var validTemplateTiers = map[string]bool{"": true, "auto": true, "interactive": true}
+
+// validateTemplateTier applies the §7.5 tier rule: only "" (auto),
+// "auto", or "interactive". Returns an empty string when valid;
+// otherwise the API error message.
+func validateTemplateTier(tpl agentSessionTemplate) string {
+	if !validTemplateTiers[strings.ToLower(strings.TrimSpace(tpl.Tier))] {
+		return "template.tier must be \"auto\" or \"interactive\""
 	}
 	return ""
 }
@@ -464,6 +487,9 @@ func templateKeys(tpl agentSessionTemplate) []string {
 	}
 	if tpl.BudgetUSD > 0 {
 		keys = append(keys, "budget_usd")
+	}
+	if tpl.Tier != "" {
+		keys = append(keys, "tier")
 	}
 	return keys
 }

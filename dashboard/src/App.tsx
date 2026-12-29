@@ -10,6 +10,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { OrgsPage } from "./pages/OrgsPage";
 import { SessionsPage } from "./pages/SessionsPage";
+import { SessionChatPage } from "./pages/SessionChatPage";
 import { CronPage } from "./CronPage";
 
 function HomeShell() {
@@ -71,6 +72,11 @@ export function App() {
 			<Route
 				path="/org/:orgId/project/:projectId/sessions"
 				element={loggedIn ? <SessionsPage /> : <Navigate to="/login" replace />}
+			/>
+			{/* Tier-2 interactive session chat (§7.5): live viewer relay. */}
+			<Route
+				path="/org/:orgId/project/:projectId/sessions/:sessionId"
+				element={loggedIn ? <SessionChatPage /> : <Navigate to="/login" replace />}
 			/>
 			<Route
 				path="/org/:orgId/project/:projectId/crons"

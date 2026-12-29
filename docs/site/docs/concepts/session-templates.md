@@ -1,6 +1,6 @@
 ---
 title: "Session templates"
-description: "The template payload: prompt, system prompt, model fields, image, sealed env, VM shape hint, and timeout."
+description: "The template payload: prompt, system prompt, model fields, image, tier (interactive), sealed env, VM shape hint, and timeout."
 sidebar_position: 2
 ---
 
@@ -22,7 +22,8 @@ A **session template** is the JSON payload that fully describes an agent session
   "env": { "API_BASE": "https://example.internal" },
   "vm": { "family": "e2-standard-2", "gpu_type": "", "gpu_count": 0 },
   "timeout_seconds": 3600,
-  "budget_usd": 0.5
+  "budget_usd": 0.5,
+  "tier": "interactive"
 }
 ```
 
@@ -38,6 +39,7 @@ A **session template** is the JSON payload that fully describes an agent session
 | `vm` | no | Optional VM shape hint: `family` (e.g. `e2-standard-2`), `gpu_type`, `gpu_count`. |
 | `timeout_seconds` | no | Hard bound on the session. Valid range **60–86400**, default **3600**. |
 | `budget_usd` | no | Per-run spend cap, **combined VM + tokens** (USD). Must be > 0 when set. Applies to manual and cron sessions — see [budget guardrails](./cron-agent-sessions#budget-guardrails). |
+| `tier` | no | §7.5 contract ladder opt-in: `auto` (default) keeps tier 0/1 stdio (with the tier-2 auto step-down armed); **`interactive`** runs the tier-2 in-container chat host so viewers can chat mid-run — see [interactive sessions](./interactive-sessions). |
 
 ## Invocation and presets
 
