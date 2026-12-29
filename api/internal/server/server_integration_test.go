@@ -59,7 +59,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *auth.TokenIssuer, *pgxpool.
 	}
 	if _, err := pool.Exec(ctx, `TRUNCATE bootstrap_state, api_keys, agent_sessions, session_events,
 		workspace_volumes, cron_agent_sessions, cron_agent_session_runs, vm_tokens,
-		projects, org_members, orgs, users CASCADE`); err != nil {
+		project_secrets, projects, org_members, orgs, users CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 
@@ -94,7 +94,7 @@ func newTestServerWithOpts(t *testing.T, pool *pgxpool.Pool, tokens *auth.TokenI
 		}
 		if _, err := pool.Exec(ctx, `TRUNCATE bootstrap_state, api_keys, agent_sessions, session_events,
 			workspace_volumes, cron_agent_sessions, cron_agent_session_runs, vm_tokens,
-			projects, org_members, orgs, users CASCADE`); err != nil {
+			project_secrets, projects, org_members, orgs, users CASCADE`); err != nil {
 			t.Fatalf("truncate: %v", err)
 		}
 		applyBootstrapFixture(t, ctx, pool)

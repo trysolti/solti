@@ -65,6 +65,8 @@ tags:
     description: One-shot agent sessions; scheduler picks up `scheduled` sessions.
   - name: Cron Agent Sessions
     description: Recurring agent-session definitions with runs and transcripts.
+  - name: Project Secrets
+    description: The §7.6 secret registry backing `${secrets.NAME}` references. Values are sealed at rest and never returned.
 paths:
   /healthz:
     get:
@@ -521,6 +523,198 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: Session missing, or not cancelable in its current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/secrets:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+    post:
+      tags: [Project Secrets]
+      operationId: createProjectSecret
+      summary: Create a project secret
+      description: |
+        Stores a named secret for the project (§7.6). The value is sealed
+        at rest with AES-256-GCM (`SOLTI_SECRETS_KEY`); plaintext is
+        never stored and **no endpoint ever returns a value**. Names
+        must match `[a-z0-9_]+` (max 128 chars) and are unique per
+        project; session templates reference them as `${secrets.NAME}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectSecretInput'
+      responses:
+        '201':
+          description: Secret created (metadata only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSecret'
+        '400':
+          description: Malformed JSON, invalid name, or empty value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: A secret with this name already exists in the project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Secret sealing unavailable (`SOLTI_SECRETS_KEY` unset).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      tags: [Project Secrets]
+      operationId: listProjectSecrets
+      summary: List project secrets (metadata only)
+      description: Returns the project's secrets — id, name, description and timestamps. Values are never returned.
+      responses:
+        '200':
+          description: Secrets (up to 500).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectSecret'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/orgs/{orgID}/projects/{projectID}/secrets/{secretName}:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - name: secretName
+        in: path
+        required: true
+        description: The secret's unique name within the project.
+        schema:
+          type: string
+    get:
+      tags: [Project Secrets]
+      operationId: getProjectSecret
+      summary: Read a project secret (metadata only)
+      description: Returns name/description/timestamps. **Values are never returned by any endpoint.**
+      responses:
+        '200':
+          description: Secret metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSecret'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Secret not found in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Project Secrets]
+      operationId: updateProjectSecret
+      summary: Rotate a project secret
+      description: |
+        Re-seals a new `value` (the credential broker picks up the new
+        version at the next dispatch; `updated_at` is the version marker
+        recorded in `credential_refs`) and/or updates `description`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                value:
+                  type: string
+                  description: Replacement plaintext; sealed immediately.
+                description:
+                  type: string
+              additionalProperties: false
+      responses:
+        '200':
+          description: Secret updated (metadata only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSecret'
+        '400':
+          description: Malformed JSON, empty value, or nothing to update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Secret not found in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Secret sealing unavailable (`SOLTI_SECRETS_KEY` unset).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [Project Secrets]
+      operationId: deleteProjectSecret
+      summary: Delete a project secret
+      description: Removes the entry. Sessions already referencing it fail at their next dispatch with `secret_missing:<name>` — a run without its referenced credentials must not start.
+      responses:
+        '200':
+          description: Secret deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, deleted]
+                properties:
+                  name:
+                    type: string
+                  deleted:
+                    type: string
+                    const: 'true'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Secret not found in this project.
           content:
             application/json:
               schema:
@@ -1121,7 +1315,19 @@ components:
           $ref: '#/components/schemas/TemplateVM'
         env:
           type: object
-          description: Plaintext key/value environment; sealed at rest.
+          description: |
+            Plaintext key/value environment; sealed at rest. Values may
+            carry credential-broker references (§7.6): `${secrets.NAME}`
+            (the project secret registry — validated to exist at create
+            time) or `${vault:NAME}` / `${aws_sm:NAME}` / `${gcp_sm:NAME}`
+            / `${azure_keyvault:NAME}` (external stores, resolved at
+            dispatch). Anything else that looks like a shell expansion
+            (e.g. `${HOME}`) is not a reference and stays untouched. At
+            dispatch only the referenced secrets are injected into the
+            bootstrap bundle, and `credential_refs` records names +
+            digests (never values). Tokens shaped like `${store:...}`
+            that do not name a known store, or `${secrets.X}` with an
+            invalid name, are rejected at create time.
           additionalProperties:
             type: string
         timeout_seconds:
@@ -1165,6 +1371,11 @@ components:
             - type: 'null'
         env:
           $ref: '#/components/schemas/SealedEnv'
+        secret_refs:
+          type: array
+          description: The §7.6 broker references parsed from the plaintext env at create time (template spellings, e.g. `secrets.api_token`, `vault:db-pass`). Names only — never values.
+          items:
+            type: string
         timeout_seconds:
           type: integer
         budget_usd:
@@ -1200,6 +1411,11 @@ components:
             - type: object
               additionalProperties: true
             - type: 'null'
+        credential_refs:
+          description: The §7.6 broker audit — what this run had minted/injected (kinds, refs, versions, value digests, scopes, expiry). **Never secret material.**
+          type: array
+          items:
+            $ref: '#/components/schemas/CredentialRef'
         error:
           type: string
           description: Present when the session failed.
@@ -1247,6 +1463,75 @@ components:
         state:
           type: string
           const: canceled
+      additionalProperties: false
+    ProjectSecret:
+      type: object
+      description: A project secret's metadata (§7.6). **The value is sealed at rest and never returned by any endpoint.**
+      required: [id, name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Unique per project; matches `[a-z0-9_]+`. Referenced from template env as `${secrets.NAME}`.
+        description:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: Version marker; the broker records it in `credential_refs` when it injects the value.
+      additionalProperties: false
+    ProjectSecretInput:
+      type: object
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z0-9_]+$'
+          maxLength: 128
+        value:
+          type: string
+          minLength: 1
+          description: Plaintext; sealed immediately (AES-256-GCM) and never echoed.
+        description:
+          type: string
+      additionalProperties: false
+    CredentialRef:
+      type: object
+      description: One §7.6 broker audit entry — what a run had minted or injected. Never carries secret material (names, refs, digests only).
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [secret, aws_sts, gcp_token, azure_passthrough]
+          description: '`secret` = an injected `${...}` reference; the others are host-IAM mints (Azure is documented passthrough, §7.6).'
+        store:
+          type: string
+          enum: [secrets, vault, aws_sm, gcp_sm, azure_keyvault]
+          description: Origin of an injected secret.
+        name:
+          type: string
+          description: The referenced secret's name.
+        ref:
+          type: string
+          description: Mint identity — the assumed role ARN (`aws_sts`) or service account (`gcp_token`); `azure:passthrough` for the Azure asymmetry.
+        version:
+          type: string
+          description: Registry `updated_at` (RFC3339) or the store's version id at injection time.
+        sha256:
+          type: string
+          description: Hex SHA-256 of the resolved plaintext value — identity without disclosure.
+        scope:
+          type: object
+          description: Mint scope (STS session tags + duration; GCP scopes + lifetime; Azure note).
+          additionalProperties: true
+        expiry:
+          type: string
+          description: RFC3339 expiry of a minted credential.
       additionalProperties: false
     CronPolicy:
       type: string
@@ -1425,6 +1710,11 @@ components:
         exit_reason:
           type: string
           description: The linked session's terminal error (§9.4) — e.g. `budget_exceeded` when the per-run guardrail stopped the run. Present on finished runs.
+        credential_refs:
+          description: The linked agent session's §7.6 broker audit (runs inherit via `agent_sessions`; names/digests only, never values).
+          type: array
+          items:
+            $ref: '#/components/schemas/CredentialRef'
         started_at:
           type: [string, 'null']
           format: date-time

@@ -11,4 +11,5 @@ The posture in three sentences: the control plane uses **only the identity attac
 
 - [Threat model (lite)](/security/threat-model-lite) — assets, boundaries, and mitigations as implemented.
 - [API keys](/security/api-keys) — `sk_` key format, hashing, scoping, and rotation.
+- [Credential broker & secrets](/security/secrets) — sealed project secrets, `${secrets.NAME}` references, per-run host-IAM minting, external stores (§7.6).
 - [Transport](/security/transport) — the WSS tunnel, viewer relay, and signed internal calls.

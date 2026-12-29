@@ -288,3 +288,78 @@ func TestJWTSecretResolution(t *testing.T) {
 		t.Fatalf("secret = %q", secret)
 	}
 }
+
+func TestBrokerDefaultsAndValidation(t *testing.T) {
+	cfg := &Config{Server: ServerConfig{DB: "postgres://test/solti"}}
+	cfg.Defaults()
+	if cfg.Broker.Mode != BrokerModeNone {
+		t.Fatalf("default broker.mode = %q, want none", cfg.Broker.Mode)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("default broker config invalid: %v", err)
+	}
+
+	// host_iam requires the deployment cloud + the matching identity.
+	cfg.Broker.Mode = BrokerModeHostIAM
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("host_iam without deployment.cloud accepted")
+	}
+	cfg.Deployment.Cloud = "aws"
+	cfg.Deployment.Region = "us-east-1"
+	cfg.Deployment.ProjectID = "123456789"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("host_iam + cloud=aws without aws_role_arn accepted")
+	}
+	cfg.Broker.AWSRoleARN = "arn:aws:iam::123456789:role/solti-runs"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid aws host_iam rejected: %v", err)
+	}
+
+	cfg.Broker.AWSRoleARN = ""
+	cfg.Deployment.Cloud = "gcp"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("host_iam + cloud=gcp without gcp_service_account accepted")
+	}
+	cfg.Broker.GCPServiceAccount = "runs@proj.iam.gserviceaccount.com"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid gcp host_iam rejected: %v", err)
+	}
+
+	// Azure host_iam is accepted (§7.6 asymmetry: passthrough only).
+	cfg.Broker.GCPServiceAccount = ""
+	cfg.Deployment.Cloud = "azure"
+	cfg.Deployment.VM.SubnetID = "/subscriptions/s/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/n"
+	cfg.Deployment.VM.AzureResourceGroup = "g"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("azure host_iam (passthrough) rejected: %v", err)
+	}
+
+	// Unknown mode fails fast.
+	cfg.Broker.Mode = "borrowed"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("unknown broker.mode accepted")
+	}
+}
+
+func TestBrokerSourcesValidation(t *testing.T) {
+	cfg := &Config{Server: ServerConfig{DB: "postgres://test/solti"}}
+	cfg.Defaults()
+	cfg.Broker.Sources.Vault.Addr = "https://vault.example.com"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("vault addr without path_prefix/token_env accepted")
+	}
+	cfg.Broker.Sources.Vault.PathPrefix = "secret/data/solti"
+	cfg.Broker.Sources.Vault.TokenEnv = "VAULT_TOKEN"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("complete vault source rejected: %v", err)
+	}
+
+	cfg.Broker.Sources.AzureKeyVault.VaultURL = "https://solti.vault.azure.net"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("azure_keyvault without token_env accepted")
+	}
+	cfg.Broker.Sources.AzureKeyVault.TokenEnv = "AZURE_KV_TOKEN"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("complete azure_keyvault source rejected: %v", err)
+	}
+}

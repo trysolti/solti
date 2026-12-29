@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/solti-oss/solti/internal/broker"
 	"github.com/solti-oss/solti/internal/cronsched"
 	"github.com/solti-oss/solti/internal/provider/storage"
 	"github.com/solti-oss/solti/internal/vmtoken"
@@ -61,6 +62,15 @@ type BootstrapBundle struct {
 	CallbackToken   string          `json:"callback_token"`   // §7.3 outbound callbacks
 	CostEstimate    json.RawMessage `json:"cost_estimate,omitempty"`
 }
+
+// brokerDispatchError marks a §7.6 dispatch resolution failure (missing
+// reference, store error, mint failure). Reason is name-only — never a
+// secret value.
+type brokerDispatchError struct {
+	Reason string
+}
+
+func (e *brokerDispatchError) Error() string { return e.Reason }
 
 // vmSessionRow is the agent_sessions projection the bootstrap needs.
 type vmSessionRow struct {
@@ -139,8 +149,23 @@ func (s *Server) handleVMBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bundle := s.buildBundle(r, sess)
-	if bundle == nil {
+	bundle, err := s.buildBundle(r, sess)
+	if err != nil {
+		var brokerErr *brokerDispatchError
+		if errors.As(err, &brokerErr) {
+			// §7.6: a run without its referenced credentials must not
+			// start — fail the session with a name-only reason.
+			_, _ = s.pool.Exec(r.Context(), `
+				UPDATE agent_sessions SET state = 'failed', error = $2, finished_at = now()
+				WHERE id = $1 AND state NOT IN ('completed','failed','canceled','tearing_down')
+			`, sess.ID, brokerErr.Reason)
+			s.appendEvent(r.Context(), sess.ID, "broker_failed", map[string]any{"reason": brokerErr.Reason})
+			s.Metrics.SessionTransitions.WithLabelValues(sess.State, "failed").Inc()
+			slog.WarnContext(r.Context(), "credential broker dispatch failed", "session", sess.ID, "reason", brokerErr.Reason)
+			writeJSON(w, http.StatusConflict, errJSON(brokerErr.Reason))
+			return
+		}
+		slog.ErrorContext(r.Context(), "bundle build failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, errJSON("bundle build failed"))
 		return
 	}
@@ -173,10 +198,22 @@ func (s *Server) handleVMBootstrap(w http.ResponseWriter, r *http.Request) {
 // (dispatch happens on tunnel connect via the gateway, not at spawn)
 // and a chat.jsonl presigned PUT at the §9.1 transcript path; plain
 // sessions get the chat.jsonl PUT under the session prefix.
-func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundle {
+//
+// §7.6 dispatch-time credential broker (W13): when a Broker is wired,
+// the sealed env is opened control-plane-side, every ${...} reference
+// is resolved (registry values unsealed ONLY when referenced; external
+// stores fetched at dispatch), per-run host-IAM credentials are minted,
+// the bundle env carries the resolved PLAINTEXT map (the harness passes
+// it to the container), and agent_sessions.credential_refs records the
+// audit. Values never appear in logs or events. A resolution/mint
+// failure returns a *brokerDispatchError (the caller fails the session
+// — a run without its referenced credentials must not start).
+func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) (*BootstrapBundle, error) {
 	sessionPayload := sess.Template
 	transcriptKey := sess.ID + "/chat.jsonl"
+	var cronSessionID string
 	if refs, cronLinked := cronsched.ParseCronRefs(sess.Template); cronLinked {
+		cronSessionID = refs.SessionID
 		stripped, err := cronsched.StripPrompt(sess.Template)
 		if err == nil {
 			sessionPayload = stripped
@@ -184,17 +221,68 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundl
 		// §9.1 transcript layout (survives ephemeral workspace cleanup).
 		transcriptKey = cronsched.CronTranscriptKey(refs.RunID)
 	}
+
+	// §7.6 broker pass. Skipped entirely without a wired broker (the
+	// stored template — sealed env box — is handed through unchanged,
+	// which the harness skips, not fails). When wired, the sealed env is
+	// ALWAYS resolved control-plane-side (plaintext replaces the sealed
+	// box in the bundle — the harness passes bundle env to the
+	// container), whether or not references or minting are in play.
+	if s.Broker != nil {
+		env, err := unsealTemplateEnv(s.Sealer, sess.Template)
+		if err != nil {
+			return nil, err
+		}
+		audit := []broker.CredentialRef{}
+		if refs := broker.References(env); len(refs) > 0 {
+			projectID, err := s.sessionProjectID(r.Context(), sess.ID)
+			if err != nil {
+				return nil, err
+			}
+			resolved, refAudit, err := s.Broker.Resolve(r.Context(), projectID, env)
+			if err != nil {
+				return nil, &brokerDispatchError{Reason: brokerFailureReason(err)}
+			}
+			env = resolved
+			audit = append(audit, refAudit...)
+		}
+		if s.Broker.Mode == broker.ModeHostIAM && s.Broker.Cloud != "" {
+			timeout := templateTimeoutSeconds(sessionPayload)
+			mintedEnv, mintAudit, err := s.Broker.Mint(r.Context(), sess.ID, cronSessionID, timeout)
+			if err != nil {
+				return nil, &brokerDispatchError{Reason: brokerFailureReason(err)}
+			}
+			for key, value := range mintedEnv {
+				env[key] = value // minted credentials override stale env
+			}
+			audit = append(audit, mintAudit...)
+		}
+		if sessionPayload, err = templateWithPlainEnv(sessionPayload, env); err != nil {
+			return nil, err
+		}
+		if len(audit) > 0 {
+			if raw, err := json.Marshal(audit); err == nil {
+				// Audit write is part of the §7.6 contract; failure is
+				// logged, not fatal (the bundle itself carries no state).
+				if _, err := s.pool.Exec(r.Context(),
+					`UPDATE agent_sessions SET credential_refs = $2 WHERE id = $1`, sess.ID, raw); err != nil {
+					slog.WarnContext(r.Context(), "credential_refs write failed", "session", sess.ID, "err", err)
+				}
+			}
+		}
+	}
+
 	bundle := &BootstrapBundle{Session: sessionPayload, CostEstimate: sess.CostEstimate}
 
 	callback, err := s.tokens.IssueSessionScoped(auth.VMCallbackTokenType, sess.ID, callbackTokenTTL)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	bundle.CallbackToken = callback.Token
 
 	join, err := s.tokens.IssueSessionScoped(auth.TunnelJoinTokenType, sess.ID, callbackTokenTTL)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	tunnel := map[string]any{"join_token": join.Token}
 	if s.GatewayWSURL != "" {
@@ -233,7 +321,56 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) *BootstrapBundl
 			bundle.RegistryCreds = raw
 		}
 	}
-	return bundle
+	return bundle, nil
+}
+
+// brokerFailureReason renders a dispatch failure for the session error
+// column + HTTP response. Missing references name the reference; every
+// other failure collapses to a fixed code — err strings can carry
+// underlying detail (e.g. store HTTP bodies), which must not leak.
+func brokerFailureReason(err error) string {
+	var missing *broker.MissingSecretError
+	if errors.As(err, &missing) {
+		return "secret_missing:" + missing.Name
+	}
+	return "broker_failed"
+}
+
+// sessionProjectID resolves the owning project of one session (the
+// registry is per project).
+func (s *Server) sessionProjectID(ctx contextT, sessionID string) (string, error) {
+	var projectID string
+	err := s.pool.QueryRow(ctx, `SELECT project_id FROM agent_sessions WHERE id = $1`, sessionID).Scan(&projectID)
+	return projectID, err
+}
+
+// templateTimeoutSeconds reads the §6.3 timeout from the (possibly
+// prompt-stripped) session payload; 0 when absent (mint clamps apply).
+func templateTimeoutSeconds(payload json.RawMessage) time.Duration {
+	var tpl struct {
+		TimeoutSeconds int `json:"timeout_seconds"`
+	}
+	_ = json.Unmarshal(payload, &tpl)
+	if tpl.TimeoutSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(tpl.TimeoutSeconds) * time.Second
+}
+
+// templateWithPlainEnv replaces the payload's sealed env box with the
+// resolved plaintext env map (the §7.6 dispatch contract: the harness
+// passes bundle env to the container as-is).
+func templateWithPlainEnv(payload json.RawMessage, env map[string]string) (json.RawMessage, error) {
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return nil, err
+	}
+	wire["env"] = raw
+	return json.Marshal(wire)
 }
 
 // sessionWorkspaceLocation resolves the workspace location for one

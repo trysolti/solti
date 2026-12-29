@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/solti-oss/solti/internal/broker"
 	"github.com/solti-oss/solti/internal/metrics"
 	"github.com/solti-oss/solti/internal/provider/registry"
 	"github.com/solti-oss/solti/internal/provider/storage"
@@ -50,6 +51,11 @@ type Server struct {
 	// registryProxy is the optional builtin-registry /v2/ pull proxy
 	// (§3.4, WithRegistryProxy).
 	registryProxy *RegistryProxy
+	// Broker is the §7.6 credential broker (W13): resolves ${...}
+	// secret references and mints per-run host-IAM credentials at
+	// dispatch (bootstrap-bundle assembly). nil = bundles carry the
+	// stored template unchanged (tests / not-yet-wired deployments).
+	Broker *broker.Broker
 	// Metrics instruments the §12 surface.
 	Metrics *metrics.Set
 }
@@ -85,6 +91,10 @@ func WithLoginThrottle(t LoginThrottle) Option { return func(sv *Server) { sv.Lo
 // blob pulls proxied over the API's own domain; the proxy enforces the
 // generated pull credentials before forwarding).
 func WithRegistryProxy(rp *RegistryProxy) Option { return func(sv *Server) { sv.registryProxy = rp } }
+
+// WithBroker sets the §7.6 credential broker (W13): dispatch-time
+// reference resolution + per-run host-IAM minting.
+func WithBroker(b *broker.Broker) Option { return func(sv *Server) { sv.Broker = b } }
 
 // New builds the HTTP server with the default login throttle (§4:
 // rate-limited; the in-process fixed window is the W2 default until the
@@ -154,6 +164,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}", s.requireAuth(s.handleGetAgentSession))
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/events", s.requireAuth(s.handleSessionEvents))
 	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/agent-sessions/{sessionID}/cancel", s.requireAuth(s.handleCancelAgentSession))
+
+	// Project secret registry (§7.6, W13); same auth surface. Values
+	// are sealed at rest (§12) and NEVER returned by any endpoint.
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/secrets", s.requireAuth(s.handleListSecrets))
+	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/secrets", s.requireAuth(s.handleCreateSecret))
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/secrets/{secretName}", s.requireAuth(s.handleGetSecret))
+	mux.Handle("PATCH /v1/orgs/{orgID}/projects/{projectID}/secrets/{secretName}", s.requireAuth(s.handleUpdateSecret))
+	mux.Handle("DELETE /v1/orgs/{orgID}/projects/{projectID}/secrets/{secretName}", s.requireAuth(s.handleDeleteSecret))
 
 	// Cron agent-session resources (§9.3); same auth surface.
 	mux.Handle("POST /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions", s.requireAuth(s.handleCreateCronSession))

@@ -13,9 +13,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/solti-oss/solti/api/internal/auth"
 	"github.com/solti-oss/solti/api/internal/bootstrap"
 	"github.com/solti-oss/solti/api/internal/server"
+	"github.com/solti-oss/solti/internal/broker"
 	"github.com/solti-oss/solti/internal/config"
 	"github.com/solti-oss/solti/internal/db"
 	"github.com/solti-oss/solti/internal/metrics"
@@ -129,6 +132,15 @@ func run(cfg *config.Config, bootstrapOnly bool, logger *slog.Logger) error {
 	// §12: Prometheus instrumentation shared by the whole surface.
 	metricsSet := metrics.New()
 
+	// §7.6 credential broker (W13): dispatch-time reference resolution
+	// (project registry + configured external stores) and per-run
+	// host-IAM minting (broker.mode=host_iam). Minters are constructed
+	// per-cloud so default deployments never touch cloud APIs.
+	brokerSvc, err := buildBroker(cfg, pool, sealer, os.Getenv)
+	if err != nil {
+		return fmt.Errorf("broker: %w", err)
+	}
+
 	// §4/§8/§10.2: the Redis coordination layer (login token bucket;
 	// pub/sub bridge consumers connect their own client). Empty addr =
 	// disabled (in-process fixed-window throttle stays).
@@ -147,6 +159,7 @@ func run(cfg *config.Config, bootstrapOnly bool, logger *slog.Logger) error {
 		server.WithRegistry(registryProv),
 		server.WithGatewayWSURL(cfg.Gateway.PublicWSURL),
 		server.WithMetrics(metricsSet),
+		server.WithBroker(brokerSvc),
 		// §9.1 tunnel auto-dispatch lookups are HMAC-signed with the
 		// shared §4 secret (the session-gateway signs, the api verifies).
 		server.WithSigningSecret(secret),
@@ -180,4 +193,50 @@ func run(cfg *config.Config, bootstrapOnly bool, logger *slog.Logger) error {
 		return nil
 	}
 	return err
+}
+
+// buildBroker wires the §7.6 broker from config: the project registry
+// source always; external stores and minters per broker.sources /
+// broker.mode. Only host_iam + a matching deployment.cloud constructs
+// the real minters (host-attached identity, decision B-3).
+func buildBroker(cfg *config.Config, pool *pgxpool.Pool, sealer *secretsbox.Sealer, getenv func(string) string) (*broker.Broker, error) {
+	b := broker.New()
+	b.Mode = cfg.Broker.Mode
+	b.Cloud = cfg.Deployment.Cloud
+	b.AWSRoleARN = cfg.Broker.AWSRoleARN
+	b.GCPServiceAccount = cfg.Broker.GCPServiceAccount
+	b.GCPScopes = cfg.Broker.GCPScopes
+	b.Sealer = sealer
+	b.Registry = broker.NewPGRegistry(pool)
+	sources := map[string]broker.SecretSource{}
+	if src := cfg.Broker.Sources.Vault; src.Addr != "" {
+		sources[broker.StoreVault] = &broker.VaultSource{Addr: src.Addr, TokenEnv: src.TokenEnv, PathPrefix: src.PathPrefix, Getenv: getenv}
+	}
+	if src := cfg.Broker.Sources.AWSSM; src.Region != "" {
+		sources[broker.StoreAWSSM] = &broker.AWSSMSource{Region: src.Region}
+	}
+	if src := cfg.Broker.Sources.GCPSM; src.Project != "" {
+		sources[broker.StoreGCPSM] = &broker.GCPSMSource{Project: src.Project, TokenEnv: src.TokenEnv}
+	}
+	if src := cfg.Broker.Sources.AzureKeyVault; src.VaultURL != "" {
+		sources[broker.StoreAzureKV] = &broker.AzureKVSource{VaultURL: src.VaultURL, TokenEnv: src.TokenEnv}
+	}
+	b.Sources = sources
+	if b.Mode == config.BrokerModeHostIAM {
+		switch b.Cloud {
+		case "aws":
+			b.AWS = &broker.STSMinter{Creds: broker.AWSHostCredentials{
+				AccessKeyID:     getenv("AWS_ACCESS_KEY_ID"),
+				SecretAccessKey: getenv("AWS_SECRET_ACCESS_KEY"),
+				SessionToken:    getenv("AWS_SESSION_TOKEN"),
+				Region:          cfg.Deployment.Region,
+			}}
+		case "gcp":
+			b.GCP = &broker.GCPTokenMinter{}
+		case "azure":
+			// §7.6 asymmetry (owner-accepted): no per-session mint; the
+			// broker records azure:passthrough in credential_refs.
+		}
+	}
+	return b, nil
 }

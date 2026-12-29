@@ -98,17 +98,20 @@ type cronUpdateRequest struct {
 // (the linked session's error, e.g. budget_exceeded, §9.4) on finished
 // runs.
 type cronRunJSON struct {
-	ID                string     `json:"id"`
-	CronSessionID     string     `json:"cron_session_id"`
-	AgentSessionID    string     `json:"agent_session_id,omitempty"`
-	Trigger           string     `json:"trigger"`
-	State             string     `json:"state"`
-	AgentSessionState string     `json:"agent_session_state,omitempty"`
-	SkipReason        string     `json:"skip_reason,omitempty"`
-	ExitReason        string     `json:"exit_reason,omitempty"`
-	StartedAt         *time.Time `json:"started_at,omitempty"`
-	FinishedAt        *time.Time `json:"finished_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
+	ID                string `json:"id"`
+	CronSessionID     string `json:"cron_session_id"`
+	AgentSessionID    string `json:"agent_session_id,omitempty"`
+	Trigger           string `json:"trigger"`
+	State             string `json:"state"`
+	AgentSessionState string `json:"agent_session_state,omitempty"`
+	SkipReason        string `json:"skip_reason,omitempty"`
+	ExitReason        string `json:"exit_reason,omitempty"`
+	// CredentialRefs is the linked session's §7.6 broker audit (runs
+	// inherit via agent_sessions; names/digests only, never values).
+	CredentialRefs json.RawMessage `json:"credential_refs,omitempty"`
+	StartedAt      *time.Time      `json:"started_at,omitempty"`
+	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
 }
 
 const cronDefCols = `id, project_id, name, schedule_cron, schedule_tz, template,
@@ -267,6 +270,12 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 	}
 	if msg := validateTemplateBudget(req.Template); msg != "" {
 		writeJSON(w, http.StatusBadRequest, errJSON(msg))
+		return
+	}
+	// §7.6 reference validation: every ${secrets.NAME} must exist in
+	// the project registry before the definition is accepted.
+	if status, msg := s.validateSecretRefs(r.Context(), projectID, req.Template.Env); status != 0 {
+		writeJSON(w, status, errJSON(msg))
 		return
 	}
 	if req.Template.TimeoutSeconds == 0 {
@@ -512,6 +521,11 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 		}
 		if msg := validateTemplateBudget(tpl); msg != "" {
 			writeJSON(w, http.StatusBadRequest, errJSON(msg))
+			return
+		}
+		// §7.6 reference validation on the new template.
+		if status, msg := s.validateSecretRefs(r.Context(), projectID, tpl.Env); status != 0 {
+			writeJSON(w, status, errJSON(msg))
 			return
 		}
 		if s.Sealer == nil {
@@ -856,12 +870,18 @@ func mustJSON(v any) json.RawMessage {
 
 const cronRunCols = `r.id, r.cron_session_id, COALESCE(r.agent_session_id::text, ''), r.trigger, r.state,
 	COALESCE(s.state, ''), COALESCE(r.skip_reason, ''), COALESCE(s.error, ''),
+	COALESCE(s.credential_refs::text, ''),
 	r.started_at, r.finished_at, r.created_at`
 
 func scanCronRun(row pgx.Row) (cronRunJSON, error) {
 	var run cronRunJSON
+	var credRefs []byte
 	err := row.Scan(&run.ID, &run.CronSessionID, &run.AgentSessionID, &run.Trigger, &run.State,
-		&run.AgentSessionState, &run.SkipReason, &run.ExitReason, &run.StartedAt, &run.FinishedAt, &run.CreatedAt)
+		&run.AgentSessionState, &run.SkipReason, &run.ExitReason, &credRefs,
+		&run.StartedAt, &run.FinishedAt, &run.CreatedAt)
+	if len(credRefs) > 0 {
+		run.CredentialRefs = credRefs
+	}
 	return run, err
 }
 

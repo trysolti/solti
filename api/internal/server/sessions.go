@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/solti-oss/solti/internal/broker"
 	"github.com/solti-oss/solti/internal/secretsbox"
 )
 
@@ -61,12 +62,15 @@ type agentSessionJSON struct {
 	Template     json.RawMessage `json:"template"`
 	VM           json.RawMessage `json:"vm,omitempty"`
 	CostEstimate json.RawMessage `json:"cost_estimate,omitempty"`
-	Error        string          `json:"error,omitempty"`
-	DispatchedAt *time.Time      `json:"dispatched_at,omitempty"`
-	StartedAt    *time.Time      `json:"started_at,omitempty"`
-	FinishedAt   *time.Time      `json:"finished_at,omitempty"`
-	IdleSince    *time.Time      `json:"idle_since,omitempty"`
-	CreatedAt    time.Time       `json:"created_at"`
+	// CredentialRefs is the §7.6 broker audit (names, versions, value
+	// digests, mint scopes — never secret material).
+	CredentialRefs json.RawMessage `json:"credential_refs,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	DispatchedAt   *time.Time      `json:"dispatched_at,omitempty"`
+	StartedAt      *time.Time      `json:"started_at,omitempty"`
+	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
+	IdleSince      *time.Time      `json:"idle_since,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
 }
 
 // resolveProjectScope resolves {orgID}/{projectID} path values (uuid or
@@ -141,6 +145,12 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, errJSON(msg))
 		return
 	}
+	// §7.6 reference validation: every ${secrets.NAME} must exist in
+	// the project registry before the session is accepted.
+	if status, msg := s.validateSecretRefs(r.Context(), projectID, tpl.Env); status != 0 {
+		writeJSON(w, status, errJSON(msg))
+		return
+	}
 	if tpl.TimeoutSeconds == 0 {
 		tpl.TimeoutSeconds = defaultSessionTimeout
 	}
@@ -191,7 +201,7 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rows, err := s.pool.Query(r.Context(), `
-		SELECT id, state, template, vm, cost_estimate, error,
+		SELECT id, state, template, vm, cost_estimate, credential_refs, error,
 		       dispatched_at, started_at, finished_at, idle_since, created_at
 		FROM agent_sessions WHERE project_id = $1
 		ORDER BY created_at DESC, id LIMIT 100
@@ -205,9 +215,9 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 	out := []agentSessionJSON{}
 	for rows.Next() {
 		var sess agentSessionJSON
-		var vm, costEstimate, tmpl json.RawMessage
+		var vm, costEstimate, tmpl, credRefs json.RawMessage
 		var sessErr pgtype.Text
-		if err := rows.Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &sessErr,
+		if err := rows.Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &credRefs, &sessErr,
 			&sess.DispatchedAt, &sess.StartedAt, &sess.FinishedAt, &sess.IdleSince, &sess.CreatedAt); err != nil {
 			slog.ErrorContext(r.Context(), "session scan failed", "err", err)
 			writeJSON(w, http.StatusInternalServerError, errJSON("session scan failed"))
@@ -219,6 +229,7 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 		sess.Template = tmpl
 		sess.VM = vm
 		sess.CostEstimate = costEstimate
+		sess.CredentialRefs = credRefs
 		out = append(out, sess)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -237,13 +248,13 @@ func (s *Server) handleGetAgentSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var sess agentSessionJSON
-	var vm, costEstimate, tmpl json.RawMessage
+	var vm, costEstimate, tmpl, credRefs json.RawMessage
 	var sessErr pgtype.Text
 	err = s.pool.QueryRow(r.Context(), `
-		SELECT id, state, template, vm, cost_estimate, error,
+		SELECT id, state, template, vm, cost_estimate, credential_refs, error,
 		       dispatched_at, started_at, finished_at, idle_since, created_at
 		FROM agent_sessions WHERE id = $1 AND project_id = $2
-	`, r.PathValue("sessionID"), projectID).Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &sessErr,
+	`, r.PathValue("sessionID"), projectID).Scan(&sess.ID, &sess.State, &tmpl, &vm, &costEstimate, &credRefs, &sessErr,
 		&sess.DispatchedAt, &sess.StartedAt, &sess.FinishedAt, &sess.IdleSince, &sess.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, errJSON("session not found"))
@@ -259,6 +270,7 @@ func (s *Server) handleGetAgentSession(w http.ResponseWriter, r *http.Request) {
 	sess.Template = tmpl
 	sess.VM = vm
 	sess.CostEstimate = costEstimate
+	sess.CredentialRefs = credRefs
 	writeJSON(w, http.StatusOK, sess)
 }
 
@@ -347,7 +359,9 @@ func (s *Server) appendEvent(ctx contextT, sessionID, kind string, payload any) 
 }
 
 // sealTemplate marshals the template and replaces env with the sealed
-// box (§12: session env sealed at rest with AES-256-GCM).
+// box (§12: session env sealed at rest with AES-256-GCM). The parsed
+// §7.6 reference list rides along as secret_refs (names only — the
+// create path validated them against the project registry).
 func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTemplate) (json.RawMessage, error) {
 	if tpl.Env == nil {
 		tpl.Env = map[string]string{}
@@ -360,6 +374,10 @@ func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTempl
 	if err != nil {
 		return nil, err
 	}
+	secretRefs := []string{}
+	for _, ref := range broker.References(tpl.Env) {
+		secretRefs = append(secretRefs, ref.String())
+	}
 	wire := map[string]any{
 		"prompt":          tpl.Prompt,
 		"system_prompt":   tpl.SystemPrompt,
@@ -370,6 +388,7 @@ func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTempl
 		"args":            tpl.Args,
 		"vm":              tpl.VM,
 		"env":             map[string]any{"sealed": true, "value": sealed},
+		"secret_refs":     secretRefs,
 		"timeout_seconds": tpl.TimeoutSeconds,
 		"budget_usd":      tpl.BudgetUSD,
 	}

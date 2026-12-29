@@ -45,6 +45,10 @@ type Config struct {
 	// Security carries the env NAME of the AES-256-GCM key used to
 	// seal session env values at rest (§12 names SOLTI_SECRETS_KEY).
 	Security SecurityConfig `yaml:"security"`
+	// Broker is additive beyond §3.1 (the spec's config schema has no
+	// broker block): the credential broker (§7.6, W13). mode none keeps
+	// deployments reference-resolution-only.
+	Broker BrokerConfig `yaml:"broker"`
 }
 
 // ServerConfig carries listen address and the Postgres DSN.
@@ -97,6 +101,12 @@ func (v VMConfig) SpotEnabled() bool {
 const (
 	RouterKindFixedRegionSpot = "fixed_region_spot"
 	RouterKindScarcity        = "scarcity_intra_cloud"
+)
+
+// Broker modes (§7.6, W13).
+const (
+	BrokerModeNone    = "none"
+	BrokerModeHostIAM = "host_iam"
 )
 
 // StorageConfig mirrors the storage: block (§3.1, §3.3). builtin = the
@@ -160,6 +170,57 @@ type SecurityConfig struct {
 	SecretsKeyEnv string `yaml:"secrets_key_env"` // default SOLTI_SECRETS_KEY
 }
 
+// BrokerConfig is the credential-broker block (§7.6, W13). mode none
+// (default) resolves ${...} references only; host_iam additionally
+// mints per-run credentials from the deployment's host-attached IAM
+// identity (decision B-3). Identity fields name ROLES/accounts — never
+// key material (§3.1 secret hygiene).
+type BrokerConfig struct {
+	Mode              string              `yaml:"mode"` // none (default) | host_iam
+	AWSRoleARN        string              `yaml:"aws_role_arn"`
+	GCPServiceAccount string              `yaml:"gcp_service_account"`
+	GCPScopes         []string            `yaml:"gcp_scopes"`
+	Sources           BrokerSourcesConfig `yaml:"sources"`
+}
+
+// BrokerSourcesConfig enables the external secret stores (§7.6): read
+// at dispatch for referenced names only, never persisted. A source is
+// enabled when its required locator field is set.
+type BrokerSourcesConfig struct {
+	Vault         BrokerVaultSource         `yaml:"vault"`
+	AWSSM         BrokerAWSSMSource         `yaml:"aws_sm"`
+	GCPSM         BrokerGCPSMSource         `yaml:"gcp_sm"`
+	AzureKeyVault BrokerAzureKeyVaultSource `yaml:"azure_keyvault"`
+}
+
+// BrokerVaultSource points at the Vault HTTP API (token VALUE comes
+// from the env var NAMED by token_env — never inline).
+type BrokerVaultSource struct {
+	Addr       string `yaml:"addr"`
+	TokenEnv   string `yaml:"token_env"`
+	PathPrefix string `yaml:"path_prefix"`
+}
+
+// BrokerAWSSMSource points at AWS Secrets Manager (endpoint derives
+// from region; credentials are the host identity's env contract).
+type BrokerAWSSMSource struct {
+	Region string `yaml:"region"`
+}
+
+// BrokerGCPSMSource points at GCP Secret Manager (token_env overrides
+// the host metadata identity when set).
+type BrokerGCPSMSource struct {
+	Project  string `yaml:"project"`
+	TokenEnv string `yaml:"token_env"`
+}
+
+// BrokerAzureKeyVaultSource points at Azure Key Vault (token_env names
+// the env var holding a vault.azure.net-scoped bearer token).
+type BrokerAzureKeyVaultSource struct {
+	VaultURL string `yaml:"vault_url"`
+	TokenEnv string `yaml:"token_env"`
+}
+
 // AuthConfig mirrors the auth: block of spec §3.1.
 type AuthConfig struct {
 	// PasswordLogin is *bool: unset YAML/env defaults to true (spec §3.1);
@@ -220,6 +281,9 @@ func (c *Config) Defaults() {
 	}
 	if c.Security.SecretsKeyEnv == "" {
 		c.Security.SecretsKeyEnv = "SOLTI_SECRETS_KEY"
+	}
+	if c.Broker.Mode == "" {
+		c.Broker.Mode = BrokerModeNone
 	}
 }
 
@@ -299,6 +363,46 @@ func (c *Config) Validate() error {
 	}
 	if c.Cost.ModelPriceTable != "bundled" && !strings.HasPrefix(c.Cost.ModelPriceTable, "url:") {
 		return fmt.Errorf("config: cost.model_price_table must be bundled or url:<json-url>")
+	}
+	switch c.Broker.Mode {
+	case "", BrokerModeNone, BrokerModeHostIAM:
+	default:
+		return fmt.Errorf("config: broker.mode must be none or host_iam")
+	}
+	if c.Broker.Mode == BrokerModeHostIAM {
+		switch c.Deployment.Cloud {
+		case "aws":
+			if c.Broker.AWSRoleARN == "" {
+				return fmt.Errorf("config: broker.mode=host_iam with deployment.cloud=aws requires broker.aws_role_arn")
+			}
+		case "gcp":
+			if c.Broker.GCPServiceAccount == "" {
+				return fmt.Errorf("config: broker.mode=host_iam with deployment.cloud=gcp requires broker.gcp_service_account")
+			}
+		case "azure":
+			// §7.6 asymmetry (owner-accepted): Azure gets no per-session
+			// mint; host_iam is accepted and minting is a no-op.
+		case "":
+			return fmt.Errorf("config: broker.mode=host_iam requires deployment.cloud")
+		}
+	}
+	if src := c.Broker.Sources.Vault; src.Addr != "" {
+		if src.PathPrefix == "" || src.TokenEnv == "" {
+			return fmt.Errorf("config: broker.sources.vault.addr requires path_prefix and token_env")
+		}
+	}
+	if src := c.Broker.Sources.AWSSM; src.Region != "" {
+		// Credentials arrive via the host identity env contract.
+		_ = src
+	}
+	if src := c.Broker.Sources.GCPSM; src.Project != "" {
+		// token_env is optional (host metadata identity is the default).
+		_ = src
+	}
+	if src := c.Broker.Sources.AzureKeyVault; src.VaultURL != "" {
+		if src.TokenEnv == "" {
+			return fmt.Errorf("config: broker.sources.azure_keyvault.vault_url requires token_env")
+		}
 	}
 	return nil
 }
@@ -417,6 +521,15 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("SOLTI_DEPLOYMENT_AZURE_RESOURCE_GROUP"); v != "" {
 		c.Deployment.VM.AzureResourceGroup = v
+	}
+	if v := os.Getenv("SOLTI_BROKER_MODE"); v != "" {
+		c.Broker.Mode = v
+	}
+	if v := os.Getenv("SOLTI_BROKER_AWS_ROLE_ARN"); v != "" {
+		c.Broker.AWSRoleARN = v
+	}
+	if v := os.Getenv("SOLTI_BROKER_GCP_SERVICE_ACCOUNT"); v != "" {
+		c.Broker.GCPServiceAccount = v
 	}
 	if v := os.Getenv("SOLTI_STORAGE_PROVIDER"); v != "" {
 		c.Storage.Provider = v
