@@ -1057,6 +1057,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/spend:
+    parameters:
+      - $ref: '#/components/parameters/orgID'
+      - $ref: '#/components/parameters/projectID'
+      - $ref: '#/components/parameters/cronID'
+    get:
+      tags: [Cron Agent Sessions]
+      operationId: getCronAgentSessionSpend
+      summary: Get a cron session's month-to-date spend
+      description: |
+        The definition's month-to-date spend aggregate for the **calendar
+        month containing now (UTC window start)** — the same window the
+        §9.4 `monthly_budget_usd` cap check uses, aggregated by the same
+        shared math as the scheduler (est. VM elapsed × hourly estimate +
+        token cost over usage events; every figure is an estimate).
+        `budget_usd` is the definition's monthly cap, `null` when unset.
+        Skipped ticks are counted in `skipped_count` and contribute
+        nothing to the spend.
+      responses:
+        '200':
+          description: The month-to-date spend aggregate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronSpendResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Org/project not found, or no such cron session in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
 components:
   securitySchemes:
     bearerAuth:
@@ -1659,7 +1696,11 @@ components:
       additionalProperties: false
     CronSessionUpdateRequest:
       type: object
-      description: 'PATCH body — every field is optional; omitted fields are unchanged. Setting "webhook_url" to the empty string clears the webhook.'
+      description: |
+        PATCH body — every field is optional; omitted fields are unchanged.
+        For `monthly_budget_usd`, `disable_after_failures` and `precheck_url`
+        an explicit JSON `null` CLEARS the stored value (absent = unchanged,
+        null = clear, value = set). `webhook_url: ""` clears the webhook.
       properties:
         schedule_cron:
           type: string
@@ -1678,16 +1719,16 @@ components:
           type: boolean
           description: Setting `true` re-enables the definition and clears `disabled_reason`.
         monthly_budget_usd:
-          type: number
-          description: Optional calendar-month spend cap (§9.4); must be > 0 when set. Omitted = unchanged.
+          type: [number, 'null']
+          description: 'Calendar-month spend cap (§9.4); must be > 0 when set. Absent = unchanged; explicit `null` = clear; a value = set.'
           exclusiveMinimum: 0
         disable_after_failures:
-          type: integer
-          description: Optional consecutive-failure auto-disable (§9.4); must be >= 1 when set. Omitted = unchanged.
+          type: [integer, 'null']
+          description: 'Consecutive-failure auto-disable (§9.4); must be >= 1 when set. Absent = unchanged; explicit `null` = clear; a value = set.'
           minimum: 1
         precheck_url:
-          type: string
-          description: New precheck gate URL, or empty string to clear (§9.4).
+          type: [string, 'null']
+          description: 'Precheck gate URL (§9.4, http(s)). Absent = unchanged; explicit `null` (or empty string) = clear; a value = set.'
         notify:
           type: string
           enum: [always, failure_only, off]
@@ -1776,4 +1817,40 @@ components:
         canceled_runs:
           type: integer
           description: Number of active runs whose linked sessions were canceled.
+      additionalProperties: false
+    CostBreakdown:
+      type: object
+      description: Estimated cost breakdown (§9.4) — combined VM + tokens; every figure is an estimate.
+      required: [vm_usd, tokens_usd, total_usd]
+      properties:
+        vm_usd:
+          type: number
+          description: Estimated VM cost (elapsed × hourly estimate).
+        tokens_usd:
+          type: number
+          description: Estimated token cost (usage events × model price).
+        total_usd:
+          type: number
+          description: vm_usd + tokens_usd.
+      additionalProperties: false
+    CronSpendResponse:
+      type: object
+      description: A cron session's month-to-date spend aggregate (§9.3/§9.4) — the monthly-cap check's own numbers over the UTC calendar-month window.
+      required: [month_start, budget_usd, month_to_date_usd, runs_count, skipped_count]
+      properties:
+        month_start:
+          type: string
+          format: date-time
+          description: The UTC calendar-month window start containing now.
+        budget_usd:
+          type: [number, 'null']
+          description: The definition's `monthly_budget_usd` cap; `null` when no cap is configured.
+        month_to_date_usd:
+          $ref: '#/components/schemas/CostBreakdown'
+        runs_count:
+          type: integer
+          description: Runs spawned in the window (linked sessions exist).
+        skipped_count:
+          type: integer
+          description: Ticks skipped in the window (§9.4 precheck/budget gates); they add nothing to the spend.
       additionalProperties: false

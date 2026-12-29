@@ -8,6 +8,7 @@ import { useParams } from "react-router-dom";
 import {
 	createCronSession,
 	deleteCronSession,
+	getCronSessionSpend,
 	listCronRuns,
 	listCronSessions,
 	patchCronSession,
@@ -15,6 +16,7 @@ import {
 	cronRunTranscriptUrl,
 	type CronRun,
 	type CronSession,
+	type CronSpend,
 } from "./api";
 
 function fmtTime(iso?: string): string {
@@ -41,6 +43,10 @@ export function CronPage() {
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [showCreate, setShowCreate] = useState(false);
+	// Month-to-date spend per definition (§9.3 spend endpoint, §9.4
+	// numbers); absent entry = endpoint unavailable → the column shows
+	// the graceful N/A.
+	const [spend, setSpend] = useState<Record<string, CronSpend>>({});
 
 	const refresh = useCallback(async () => {
 		if (!orgId || !projectId) return;
@@ -48,6 +54,17 @@ export function CronPage() {
 			const list = await listCronSessions(orgId, projectId);
 			setSessions(list);
 			setError(null);
+			// Month-to-date spend for each definition, in parallel; a
+			// failure leaves that row's N/A in place without breaking the
+			// list (the spend column is best-effort).
+			const results = await Promise.allSettled(
+				list.map((c) => getCronSessionSpend(orgId, projectId, c.id)),
+			);
+			const next: Record<string, CronSpend> = {};
+			results.forEach((res, i) => {
+				if (res.status === "fulfilled") next[list[i].id] = res.value;
+			});
+			setSpend(next);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		}
@@ -141,6 +158,7 @@ export function CronPage() {
 							<th>Skipped</th>
 							<th>Fail streak</th>
 							<th>Monthly cap</th>
+							<th>Month to date</th>
 							<th>Actions</th>
 						</tr>
 					</thead>
@@ -149,6 +167,7 @@ export function CronPage() {
 							<CronRow
 								key={c.id}
 								session={c}
+								spend={spend[c.id]}
 								selected={selected === c.id}
 								onSelect={() => setSelected(selected === c.id ? null : c.id)}
 								orgId={orgId!}
@@ -214,6 +233,7 @@ export function CronPage() {
 
 function CronRow({
 	session,
+	spend,
 	selected,
 	onSelect,
 	orgId,
@@ -221,6 +241,7 @@ function CronRow({
 	act,
 }: {
 	session: CronSession;
+	spend?: CronSpend;
 	selected: boolean;
 	onSelect: () => void;
 	orgId: string;
@@ -241,6 +262,7 @@ function CronRow({
 			<td>{session.skipped_count}</td>
 			<td>{session.failure_streak ?? 0}</td>
 			<td>{session.monthly_budget_usd != null ? `$${session.monthly_budget_usd}/mo` : "—"}</td>
+			<td className="cron-spend">{spend ? `$${spend.month_to_date_usd.total_usd.toFixed(2)}` : "—"}</td>
 			<td>
 				<button
 					onClick={() =>

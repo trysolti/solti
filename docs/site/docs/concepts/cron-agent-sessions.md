@@ -81,6 +81,30 @@ Every spend figure is an **estimate**; the currency is combined **VM + tokens** 
 
 Skipped ticks land `state: skipped` run rows with the `skip_reason` (`precheck` or `budget`) so the runs list shows why nothing spawned. Finished runs surface `exit_reason` — `budget_exceeded` for guardrail stops.
 
+### Month-to-date spend endpoint
+
+```
+GET /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/spend
+```
+
+returns the aggregate behind the monthly cap for the **calendar month containing now (UTC window start)** — the same numbers the cap check itself uses (shared aggregation, not a separate calculation):
+
+```json
+{
+  "month_start": "2026-12-01T00:00:00Z",
+  "budget_usd": 25.5,
+  "month_to_date_usd": { "vm_usd": 0.04, "tokens_usd": 10.5, "total_usd": 10.54 },
+  "runs_count": 4,
+  "skipped_count": 1
+}
+```
+
+`budget_usd` is the definition's `monthly_budget_usd` (`null` when no cap is set); skipped ticks are counted but add nothing to the spend. The dashboard renders this aggregate next to the cap on the cron list.
+
+### PATCH null-clearing
+
+PATCH on a cron session distinguishes three states for `monthly_budget_usd`, `disable_after_failures` and `precheck_url`: an **absent** field leaves the stored value unchanged, an **explicit JSON `null` clears it**, and a **value sets it** (validated as usual). `webhook_url: ""` keeps its documented clear semantics.
+
 Policy events (`cron_precheck_blocked`, `cron_budget_exceeded`, `cron_disabled_failures`) are delivered to `webhook_url` with the same HMAC signature and retry ladder as completion events.
 
 ## Run digests & notifications
@@ -156,6 +180,7 @@ POST   /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/trigger   
 GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs
 GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}
 GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}/transcript
+GET    /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/spend    # month-to-date spend aggregate
 ```
 
 Deleting a cron session disables it and tears down active runs. The CLI wraps this surface — see [`solti cron`](../client-tools/cli#cron-agent-sessions).

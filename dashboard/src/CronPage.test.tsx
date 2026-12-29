@@ -74,7 +74,7 @@ describe("CronPage", () => {
 	it("renders definitions with schedule, enabled flag and next run", async () => {
 		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
 			const url = String(input);
-			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([session]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -93,7 +93,7 @@ describe("CronPage", () => {
 				expect(headers.get("Authorization")).toBe("Bearer test-token");
 				return Promise.resolve(jsonResponse([run]));
 			}
-			if (url.includes("/cron-agent-sessions")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([session]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -118,7 +118,7 @@ describe("CronPage", () => {
 			if (url.includes("/cron-agent-sessions/cron-1") && init?.method === "PATCH") {
 				return Promise.resolve(jsonResponse({ ...session, enabled: false }));
 			}
-			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([session]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -143,7 +143,7 @@ describe("CronPage", () => {
 			if (url.includes("/trigger") && init?.method === "POST") {
 				return Promise.resolve(jsonResponse(run));
 			}
-			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([session]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -167,7 +167,7 @@ describe("CronPage", () => {
 			if (url.includes("/cron-agent-sessions") && init?.method === "POST") {
 				return Promise.resolve(jsonResponse({ ...session, webhook_secret: "whsec-abc" }));
 			}
-			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -194,7 +194,7 @@ describe("CronPage", () => {
 			if (url.includes("/cron-agent-sessions") && init?.method === "POST") {
 				return Promise.resolve(jsonResponse({ ...session }));
 			}
-			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -241,7 +241,7 @@ describe("CronPage", () => {
 			if (url.includes("/cron-agent-sessions") && init?.method === "POST") {
 				return Promise.resolve(jsonResponse({ ...session }));
 			}
-			if (url.includes("/cron-agent-sessions")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([session]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -271,7 +271,7 @@ describe("CronPage", () => {
 			if (url.includes("/cron-agent-sessions/cron-2/runs")) {
 				return Promise.resolve(jsonResponse([{ ...run, id: "run-skipped", state: "skipped", skip_reason: "precheck" }]));
 			}
-			if (url.includes("/cron-agent-sessions")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([session, disabled]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -295,12 +295,63 @@ describe("CronPage", () => {
 	it("empty project shows the empty state", async () => {
 		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
 			const url = String(input);
-			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
 				return Promise.resolve(jsonResponse([]));
 			}
 			return Promise.reject(new Error(`unexpected fetch ${url}`));
 		});
 		renderCronPage();
 		await waitFor(() => expect(screen.getByText(/No cron sessions yet/)).toBeTruthy());
+	});
+
+	it("shows month-to-date spend next to the cap (§9.3 spend endpoint)", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+			const url = String(input);
+			if (url.endsWith("/cron-agent-sessions/cron-1/spend")) {
+				return Promise.resolve(jsonResponse({
+					month_start: "2026-12-01T00:00:00Z",
+					budget_usd: null,
+					month_to_date_usd: { vm_usd: 0.036, tokens_usd: 0.011, total_usd: 0.047 },
+					runs_count: 2,
+					skipped_count: 1,
+				}));
+			}
+			if (url.endsWith("/cron-agent-sessions/cron-2/spend")) {
+				return Promise.resolve(jsonResponse({
+					month_start: "2026-12-01T00:00:00Z",
+					budget_usd: 25,
+					month_to_date_usd: { vm_usd: 1, tokens_usd: 0.2, total_usd: 1.2 },
+					runs_count: 5,
+					skipped_count: 0,
+				}));
+			}
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
+				return Promise.resolve(jsonResponse([session, disabled]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		const { container } = renderCronPage();
+		await waitFor(() => expect(screen.getByText("$0.05")).toBeTruthy());
+		expect(screen.getByText("$1.20")).toBeTruthy();
+		expect(screen.getByText("$25/mo")).toBeTruthy();
+		expect(container.querySelectorAll("td.cron-spend").length).toBe(2);
+	});
+
+	it("renders the spend column as N/A when the spend endpoint fails", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+			const url = String(input);
+			if (url.includes("/spend")) {
+				return Promise.reject(new Error("spend unavailable"));
+			}
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs") && !url.includes("/spend")) {
+				return Promise.resolve(jsonResponse([session]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		const { container } = renderCronPage();
+		await waitFor(() => expect(screen.getByText("nightly")).toBeTruthy());
+		const cells = container.querySelectorAll("td.cron-spend");
+		expect(cells.length).toBe(1);
+		expect(cells[0].textContent).toBe("—");
 	});
 });

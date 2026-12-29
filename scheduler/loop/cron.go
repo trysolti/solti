@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/solti-oss/solti/internal/cost"
 	"github.com/solti-oss/solti/internal/cronsched"
 	"github.com/solti-oss/solti/internal/provider/storage"
 )
@@ -192,37 +193,16 @@ var precheckHTTPClient = &http.Client{Timeout: 10 * time.Second}
 // monthToDateSpend sums the §9.4 month-to-date estimated spend for one
 // cron definition's runs: per run, VM elapsed × hourly estimate +
 // CostForTokens over the reported usage (the same estimateRunCost
-// currency as the per-run guardrail).
+// currency as the per-run guardrail). The aggregation is the shared
+// internal/cost math — the §9.3 spend endpoint runs exactly this, so
+// the dashboard sees the cap check's own numbers.
 func (l *Loop) monthToDateSpend(ctx context.Context, def CronDefRow) (float64, error) {
 	now := l.now()
-	from := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	rows, err := l.Store.MonthToDateSpend(ctx, def.ID, from, now.Add(time.Minute))
+	rows, err := l.Store.MonthToDateSpend(ctx, def.ID, cost.MonthStartUTC(now), now.Add(time.Minute))
 	if err != nil {
 		return 0, err
 	}
-	total := 0.0
-	for _, row := range rows {
-		sess := SessionRow{
-			ID:           row.SessionID,
-			Template:     row.Template,
-			CostEstimate: row.CostEstimate,
-			Usage:        row.Usage,
-			StartedAt:    row.StartedAt,
-			FinishedAt:   row.FinishedAt,
-		}
-		elapsed := 0 * time.Second
-		if sess.StartedAt != nil {
-			end := now
-			if sess.FinishedAt != nil {
-				end = *sess.FinishedAt
-			}
-			if end.After(*sess.StartedAt) {
-				elapsed = end.Sub(*sess.StartedAt)
-			}
-		}
-		total += l.estimateRunCost(ctx, sess, elapsed).TotalUSD
-	}
-	return total, nil
+	return cost.MonthSpend(ctx, l.Cost, rows, now).TotalUSD, nil
 }
 
 // cancelActiveCronSession gracefully cancels one active cron run's

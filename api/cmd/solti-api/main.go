@@ -19,6 +19,7 @@ import (
 	"github.com/solti-oss/solti/api/internal/bootstrap"
 	"github.com/solti-oss/solti/api/internal/server"
 	"github.com/solti-oss/solti/internal/broker"
+	"github.com/solti-oss/solti/internal/cost"
 	"github.com/solti-oss/solti/internal/config"
 	"github.com/solti-oss/solti/internal/db"
 	"github.com/solti-oss/solti/internal/metrics"
@@ -160,6 +161,9 @@ func run(cfg *config.Config, bootstrapOnly bool, logger *slog.Logger) error {
 		server.WithGatewayWSURL(cfg.Gateway.PublicWSURL),
 		server.WithMetrics(metricsSet),
 		server.WithBroker(brokerSvc),
+		// §9.3 spend endpoint: the same §11 price-table sources as the
+		// scheduler, so the dashboard sees the monthly cap's own numbers.
+		server.WithCost(cost.NewEstimatorFor(cfg.Cost.PriceTable, cfg.Cost.ModelPriceTable)),
 		// §9.1 tunnel auto-dispatch lookups are HMAC-signed with the
 		// shared §4 secret (the session-gateway signs, the api verifies).
 		server.WithSigningSecret(secret),

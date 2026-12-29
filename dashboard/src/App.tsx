@@ -9,6 +9,7 @@ import { SummaryRoute } from "./SummaryRoute";
 import { LoginPage } from "./pages/LoginPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { OrgsPage } from "./pages/OrgsPage";
+import { SessionsPage } from "./pages/SessionsPage";
 import { CronPage } from "./CronPage";
 
 function HomeShell() {
@@ -66,6 +67,10 @@ export function App() {
 			<Route
 				path="/org/:orgId/project/:projectId"
 				element={loggedIn ? <ProjectPage /> : <Navigate to="/login" replace />}
+			/>
+			<Route
+				path="/org/:orgId/project/:projectId/sessions"
+				element={loggedIn ? <SessionsPage /> : <Navigate to="/login" replace />}
 			/>
 			<Route
 				path="/org/:orgId/project/:projectId/crons"

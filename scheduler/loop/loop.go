@@ -626,17 +626,6 @@ func templateBudgetUSD(template json.RawMessage) float64 {
 	return tpl.BudgetUSD
 }
 
-// templateModel reads the §6.3 model_provider/model pair used for
-// token pricing.
-func templateModel(template json.RawMessage) (provider, model string) {
-	var tpl struct {
-		ModelProvider string `json:"model_provider"`
-		Model         string `json:"model"`
-	}
-	_ = json.Unmarshal(template, &tpl)
-	return tpl.ModelProvider, tpl.Model
-}
-
 // runElapsed is the billed VM time so far (started_at → now; the
 // dispatched_at fallback covers sessions stuck pre-start).
 func (l *Loop) runElapsed(sess SessionRow) time.Duration {
@@ -656,31 +645,24 @@ func (l *Loop) runElapsed(sess SessionRow) time.Duration {
 
 // estimateRunCost computes the §9.4 {vm_usd, tokens_usd, total_usd}
 // estimate: VM elapsed × the §11 hourly estimate + CostForTokens over
-// the reported §7.5 usage. Estimation honesty: provenance + the
-// price-table match flag travel with the number.
+// the reported §7.5 usage. The math lives in internal/cost.RunSpend
+// (shared with the §9.3 spend endpoint); this wrapper carries the
+// scheduler's estimation-honesty fields alongside.
 func (l *Loop) estimateRunCost(ctx context.Context, sess SessionRow, elapsed time.Duration) runCost {
-	var est struct {
-		USDPerHour float64 `json:"usd_per_hour"`
+	res := cost.RunSpend(ctx, l.Cost, cost.SpendRow{
+		StartedAt:    sess.StartedAt,
+		FinishedAt:   sess.FinishedAt,
+		Template:     sess.Template,
+		CostEstimate: sess.CostEstimate,
+		Usage:        sess.Usage,
+	}, elapsed)
+	return runCost{
+		VMUSD:            res.Cost.VMUSD,
+		TokensUSD:        res.Cost.TokensUSD,
+		TotalUSD:         res.Cost.TotalUSD,
+		TokensProvenance: res.TokensProvenance,
+		TokensMatched:    res.TokensMatched,
 	}
-	_ = json.Unmarshal(sess.CostEstimate, &est)
-	out := runCost{VMUSD: est.USDPerHour * elapsed.Hours(), TokensProvenance: "none"}
-	var usage sessionUsage
-	if l.Cost != nil && len(sess.Usage) > 0 && json.Unmarshal(sess.Usage, &usage) == nil && usage.TotalTokens > 0 {
-		provider, model := templateModel(sess.Template)
-		tc, err := l.Cost.CostForTokens(ctx, provider, model, cost.TokenUsage{
-			Input:      usage.Input,
-			Output:     usage.Output,
-			CacheRead:  usage.CacheRead,
-			CacheWrite: usage.CacheWrite,
-		})
-		if err == nil {
-			out.TokensUSD = tc.Total
-			out.TokensMatched = tc.Matched
-		}
-		out.TokensProvenance = usage.Provenance
-	}
-	out.TotalUSD = out.VMUSD + out.TokensUSD
-	return out
 }
 
 // terminalStateFor maps a tearing_down (or canceled-with-VM) session to

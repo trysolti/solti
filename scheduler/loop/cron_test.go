@@ -256,7 +256,6 @@ func (m *memStore) MonthToDateSpend(_ context.Context, cronSessionID string, fro
 			continue
 		}
 		out = append(out, CronSpendRow{
-			SessionID:    s.ID,
 			StartedAt:    s.StartedAt,
 			FinishedAt:   s.FinishedAt,
 			CostEstimate: s.CostEstimate,

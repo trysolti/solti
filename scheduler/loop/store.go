@@ -26,6 +26,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/solti-oss/solti/internal/cost"
 )
 
 // Session states (§7.1).
@@ -60,18 +62,6 @@ type SessionRow struct {
 	IdleSince      *time.Time
 	TimeoutSeconds int
 	CreatedAt      time.Time
-}
-
-// sessionUsage is the scheduler's projection of agent_sessions.usage
-// (the §7.5 usage snapshot posted by the harness on turn boundaries).
-type sessionUsage struct {
-	Input          int64  `json:"input"`
-	Output         int64  `json:"output"`
-	CacheRead      int64  `json:"cache_read"`
-	CacheWrite     int64  `json:"cache_write"`
-	TotalTokens    int64  `json:"total_tokens"`
-	Provenance     string `json:"provenance"` // measured | estimated (§7.5, mandatory)
-	TurnsCompleted int    `json:"turns_completed"`
 }
 
 // ReasonBudgetExceeded is the §9.4 exitReason stored on the session row
@@ -147,16 +137,9 @@ type CronRunContext struct {
 }
 
 // CronSpendRow is one cron run's month-to-date cost inputs (§9.4
-// monthly cap): the linked session's estimated VM cost jsonb, reported
-// usage, and template (for model pricing).
-type CronSpendRow struct {
-	SessionID    string
-	StartedAt    *time.Time
-	FinishedAt   *time.Time
-	CostEstimate json.RawMessage
-	Usage        json.RawMessage
-	Template     json.RawMessage
-}
+// monthly cap) — the shared internal/cost.SpendRow shape, so the
+// scheduler's cap check and the API spend endpoint aggregate identically.
+type CronSpendRow = cost.SpendRow
 
 // VolumeRow is the projection of workspace_volumes bound to a session.
 type VolumeRow struct {
@@ -829,7 +812,7 @@ func (s *PGStore) EnsurePersistentVolumeID(ctx context.Context, def CronDefRow, 
 // [from, to) with its cost inputs (skipped-tick rows carry no session).
 func (s *PGStore) MonthToDateSpend(ctx context.Context, cronSessionID string, from, to time.Time) ([]CronSpendRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT s.id, s.started_at, s.finished_at,
+		SELECT s.started_at, s.finished_at,
 		       COALESCE(s.cost_estimate, 'null'::jsonb),
 		       COALESCE(s.usage, 'null'::jsonb), s.template
 		FROM cron_agent_session_runs r
@@ -845,7 +828,7 @@ func (s *PGStore) MonthToDateSpend(ctx context.Context, cronSessionID string, fr
 	out := []CronSpendRow{}
 	for rows.Next() {
 		var r CronSpendRow
-		if err := rows.Scan(&r.SessionID, &r.StartedAt, &r.FinishedAt,
+		if err := rows.Scan(&r.StartedAt, &r.FinishedAt,
 			&r.CostEstimate, &r.Usage, &r.Template); err != nil {
 			return nil, err
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/solti-oss/solti/internal/cost"
 	"github.com/solti-oss/solti/internal/cronsched"
 	"github.com/solti-oss/solti/internal/provider/storage"
 )
@@ -83,7 +84,9 @@ type cronCreateRequest struct {
 
 // cronUpdateRequest carries PATCH-able fields; nil = unchanged (§9.3:
 // template/schedule/policy/enabled/webhook + W12 guardrails). Re-enabling
-// (enabled=true) clears disabled_reason.
+// (enabled=true) clears disabled_reason. The W12 guardrail fields use
+// jsonOptional: absent = unchanged, explicit JSON null = clear (§9.3
+// null-clearing), a value = set.
 type cronUpdateRequest struct {
 	ScheduleCron         *string               `json:"schedule_cron"`
 	ScheduleTZ           *string               `json:"schedule_tz"`
@@ -92,10 +95,41 @@ type cronUpdateRequest struct {
 	WorkspaceMode        *string               `json:"workspace_mode"`
 	WebhookURL           *string               `json:"webhook_url"` // "" clears
 	Enabled              *bool                 `json:"enabled"`
-	MonthlyBudgetUSD     *float64              `json:"monthly_budget_usd"`
-	DisableAfterFailures *int                  `json:"disable_after_failures"`
-	PrecheckURL          *string               `json:"precheck_url"` // "" clears
+	MonthlyBudgetUSD     jsonOptional[float64] `json:"monthly_budget_usd"`
+	DisableAfterFailures jsonOptional[int]     `json:"disable_after_failures"`
+	PrecheckURL          jsonOptional[string]  `json:"precheck_url"` // null or "" clears
 	Notify               *string               `json:"notify"`
+}
+
+// jsonOptional distinguishes a PATCH field's three states (§9.3
+// null-clearing for the W12 guardrails): absent (Present=false,
+// unchanged), explicit JSON null (Null=true, clear), and a value (set).
+type jsonOptional[T any] struct {
+	Present bool
+	Null    bool
+	Value   T
+}
+
+func (o *jsonOptional[T]) UnmarshalJSON(b []byte) error {
+	o.Present = true
+	if string(b) == "null" {
+		o.Null = true
+		return nil
+	}
+	return json.Unmarshal(b, &o.Value)
+}
+
+// clearableValue renders the PATCH three-state as (present, value):
+// present=true with a nil value writes NULL (explicit null); present
+// with a value writes it; absent keeps the CASE's ELSE branch.
+func clearableValue[T any](o jsonOptional[T]) (bool, any) {
+	if !o.Present {
+		return false, nil
+	}
+	if o.Null {
+		return true, nil
+	}
+	return true, o.Value
 }
 
 // cronRunJSON is the run row + the live linked-session state (the
@@ -458,6 +492,97 @@ func (s *Server) handleGetCronSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, def)
 }
 
+// cronSpendJSON is the §9.3 spend aggregate: one calendar-month window
+// (UTC start) over the definition's runs. budget_usd is null when no
+// monthly cap is configured; month_to_date_usd uses the §9.4 breakdown.
+type cronSpendJSON struct {
+	MonthStart     time.Time    `json:"month_start"`
+	BudgetUSD      *float64     `json:"budget_usd"`
+	MonthToDateUSD cost.RunCost `json:"month_to_date_usd"`
+	RunsCount      int          `json:"runs_count"`
+	SkippedCount   int          `json:"skipped_count"`
+}
+
+// handleGetCronSessionSpend implements GET .../cron-agent-sessions/{id}/spend
+// (§9.3): the definition's month-to-date spend over the SAME UTC
+// calendar-month window the §9.4 monthly-cap check uses, aggregated by
+// the SHARED internal/cost math (not a reimplementation), plus the
+// window's spawned-run and skipped-tick counts. Skipped ticks carry no
+// session and contribute nothing to the spend.
+func (s *Server) handleGetCronSessionSpend(w http.ResponseWriter, r *http.Request) {
+	id, ok := identityFrom(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, errJSON("authentication required"))
+		return
+	}
+	_, projectID, status, err := s.resolveProjectScope(r.Context(), id, r.PathValue("orgID"), r.PathValue("projectID"))
+	if err != nil {
+		writeJSON(w, status, errJSON(err.Error()))
+		return
+	}
+	def, err := s.loadCronDef(r.Context(), projectID, r.PathValue("cronID"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, errJSON("cron session not found"))
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("cron session read failed"))
+		return
+	}
+	now := time.Now()
+	from := cost.MonthStartUTC(now)
+	to := now.Add(time.Minute)
+
+	// One spend row per run with a linked session in the window (the
+	// §9.4 cap-check inputs; skipped-tick rows have no session).
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT s.started_at, s.finished_at,
+		       COALESCE(s.cost_estimate, 'null'::jsonb),
+		       COALESCE(s.usage, 'null'::jsonb), s.template
+		FROM cron_agent_session_runs r
+		JOIN agent_sessions s ON s.id = r.agent_session_id
+		WHERE r.cron_session_id = $1
+		  AND r.created_at >= $2 AND r.created_at < $3
+		ORDER BY r.created_at, r.id
+	`, def.ID, from, to)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("cron spend read failed"))
+		return
+	}
+	defer rows.Close()
+	spendRows := []cost.SpendRow{}
+	for rows.Next() {
+		var row cost.SpendRow
+		if err := rows.Scan(&row.StartedAt, &row.FinishedAt, &row.CostEstimate, &row.Usage, &row.Template); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errJSON("cron spend scan failed"))
+			return
+		}
+		spendRows = append(spendRows, row)
+	}
+	if err := rows.Err(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("cron spend read failed"))
+		return
+	}
+
+	var runsCount, skippedCount int
+	if err := s.pool.QueryRow(r.Context(), `
+		SELECT COUNT(*) FILTER (WHERE agent_session_id IS NOT NULL),
+		       COUNT(*) FILTER (WHERE state = 'skipped')
+		FROM cron_agent_session_runs
+		WHERE cron_session_id = $1 AND created_at >= $2 AND created_at < $3
+	`, def.ID, from, to).Scan(&runsCount, &skippedCount); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errJSON("cron spend counts failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, cronSpendJSON{
+		MonthStart:     from,
+		BudgetUSD:      def.MonthlyBudgetUSD,
+		MonthToDateUSD: cost.MonthSpend(r.Context(), s.Cost, spendRows, now),
+		RunsCount:      runsCount,
+		SkippedCount:   skippedCount,
+	})
+}
+
 // handlePatchCronSession implements PATCH .../cron-agent-sessions/{id}
 // (§9.3): template/schedule/policy/enabled/webhook. Schedule or tz
 // changes recompute next_run_at; template changes are re-sealed; the
@@ -527,8 +652,12 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	precheckURL := def.PrecheckURL
-	if req.PrecheckURL != nil {
-		precheckURL = *req.PrecheckURL
+	if req.PrecheckURL.Present {
+		if req.PrecheckURL.Null {
+			precheckURL = "" // §9.3 null-clear
+		} else {
+			precheckURL = req.PrecheckURL.Value
+		}
 		if err := validateCronPrecheckURL(precheckURL); err != nil {
 			writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
 			return
@@ -540,9 +669,19 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	monthlyBudget := req.MonthlyBudgetUSD
-	disableAfter := req.DisableAfterFailures
-	if err := validateCronGuardrails(monthlyBudget, disableAfter); err != nil {
+	// §9.3 null-clear: only a present VALUE validates (a value sets;
+	// explicit null clears; absent is not re-validated).
+	var setMonthlyBudget *float64
+	var setDisableAfter *int
+	if req.MonthlyBudgetUSD.Present && !req.MonthlyBudgetUSD.Null {
+		v := req.MonthlyBudgetUSD.Value
+		setMonthlyBudget = &v
+	}
+	if req.DisableAfterFailures.Present && !req.DisableAfterFailures.Null {
+		v := req.DisableAfterFailures.Value
+		setDisableAfter = &v
+	}
+	if err := validateCronGuardrails(setMonthlyBudget, setDisableAfter); err != nil {
 		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
 		return
 	}
@@ -604,6 +743,9 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 		newSecretSealed = []byte(sealed)
 	}
 
+	monthlyPresent, monthlyValue := clearableValue(req.MonthlyBudgetUSD)
+	disablePresent, disableValue := clearableValue(req.DisableAfterFailures)
+	precheckPresent, precheckValue := clearableValue(req.PrecheckURL)
 	tag, err := s.pool.Exec(r.Context(), `
 		UPDATE cron_agent_sessions SET
 			schedule_cron = $3, schedule_tz = $4,
@@ -613,16 +755,16 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 			webhook_secret = COALESCE($9, CASE WHEN $8 = '' THEN NULL ELSE webhook_secret END),
 			next_run_at = CASE WHEN $10 THEN $11 ELSE next_run_at END,
 			enabled = COALESCE($12, enabled),
-			monthly_budget_usd = COALESCE($13, monthly_budget_usd),
-			disable_after_failures = COALESCE($14, disable_after_failures),
-			precheck_url = NULLIF($15, ''),
-			disabled_reason = CASE WHEN $16 THEN NULL ELSE disabled_reason END,
-			notify = COALESCE($17, notify),
+			monthly_budget_usd = CASE WHEN $13 THEN $14 ELSE monthly_budget_usd END,
+			disable_after_failures = CASE WHEN $15 THEN $16 ELSE disable_after_failures END,
+			precheck_url = CASE WHEN $17 THEN NULLIF($18, '') ELSE precheck_url END,
+			disabled_reason = CASE WHEN $19 THEN NULL ELSE disabled_reason END,
+			notify = COALESCE($20, notify),
 			updated_at = now()
 		WHERE id = $1 AND project_id = $2
 	`, def.ID, projectID, scheduleCron, scheduleTZ, template,
 		policy, mode, webhookURL, newSecretSealed, scheduleChanged, nextRunAt, req.Enabled,
-		monthlyBudget, disableAfter, precheckURL,
+		monthlyPresent, monthlyValue, disablePresent, disableValue, precheckPresent, precheckValue,
 		req.Enabled != nil && *req.Enabled, req.Notify)
 	if err != nil || tag.RowsAffected() == 0 {
 		slog.ErrorContext(r.Context(), "cron session patch failed", "err", err)

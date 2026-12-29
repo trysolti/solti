@@ -341,13 +341,13 @@ func TestMonthToDateExcludesPreviousMonth(t *testing.T) {
 	mk("sess-old", lastMonth)
 	mk("sess-new", thisMonth)
 
-	from := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	from := cost.MonthStartUTC(now)
 	rows, err := store.MonthToDateSpend(context.Background(), def.ID, from, now.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("MonthToDateSpend error = %v", err)
 	}
-	if len(rows) != 1 || rows[0].SessionID != "sess-new" {
-		t.Fatalf("rows = %+v, want only this month's run", rows)
+	if len(rows) != 1 || rows[0].CostEstimate == nil {
+		t.Fatalf("rows = %+v, want only this month's run with its cost inputs", rows)
 	}
 	spend, err := l.monthToDateSpend(context.Background(), def)
 	if err != nil {

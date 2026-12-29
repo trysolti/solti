@@ -17,6 +17,7 @@ import (
 
 	"github.com/solti-oss/solti/api/internal/auth"
 	"github.com/solti-oss/solti/internal/broker"
+	"github.com/solti-oss/solti/internal/cost"
 	"github.com/solti-oss/solti/internal/metrics"
 	"github.com/solti-oss/solti/internal/provider/registry"
 	"github.com/solti-oss/solti/internal/provider/storage"
@@ -56,6 +57,11 @@ type Server struct {
 	// dispatch (bootstrap-bundle assembly). nil = bundles carry the
 	// stored template unchanged (tests / not-yet-wired deployments).
 	Broker *broker.Broker
+	// Cost is the §11 estimator behind the §9.3 spend endpoint; it must
+	// use the same price tables as the scheduler so the endpoint reports
+	// the monthly-cap check's own numbers. Defaults to the bundled
+	// tables; main overrides via WithCost.
+	Cost *cost.Estimator
 	// Metrics instruments the §12 surface.
 	Metrics *metrics.Set
 }
@@ -96,6 +102,11 @@ func WithRegistryProxy(rp *RegistryProxy) Option { return func(sv *Server) { sv.
 // reference resolution + per-run host-IAM minting.
 func WithBroker(b *broker.Broker) Option { return func(sv *Server) { sv.Broker = b } }
 
+// WithCost sets the §11 estimator for the §9.3 spend endpoint (same
+// price-table sources as the scheduler: cost.price_table +
+// cost.model_price_table).
+func WithCost(e *cost.Estimator) Option { return func(sv *Server) { sv.Cost = e } }
+
 // New builds the HTTP server with the default login throttle (§4:
 // rate-limited; the in-process fixed window is the W2 default until the
 // Redis token bucket lands in W4) and the DB-backed VM token store (§7.2).
@@ -106,6 +117,7 @@ func New(pool *pgxpool.Pool, tokens *auth.TokenIssuer, cli auth.CLIAuthStore, op
 		CLI:           cli,
 		LoginThrottle: NewFixedWindowThrottle(10, time.Minute),
 		VM:            vmtoken.NewStore(vmtoken.NewPGBackend(pool)),
+		Cost:          cost.NewEstimator("bundled"),
 		Metrics:       metrics.New(),
 	}
 	for _, opt := range opts {
@@ -183,6 +195,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs", s.requireAuth(s.handleListCronRuns))
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs/{runID}", s.requireAuth(s.handleGetCronRun))
 	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/runs/{runID}/transcript", s.requireAuth(s.handleCronRunTranscript))
+	// §9.3/§9.4 month-to-date spend aggregate (shared §9.4 math).
+	mux.Handle("GET /v1/orgs/{orgID}/projects/{projectID}/cron-agent-sessions/{cronID}/spend", s.requireAuth(s.handleGetCronSessionSpend))
 
 	// §9.1 prompt auto-dispatch lookup (the session-gateway calls this
 	// when a worker attaches to a tunnel; HMAC-signed, not sk_/JWT).

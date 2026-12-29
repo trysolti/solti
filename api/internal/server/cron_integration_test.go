@@ -738,3 +738,152 @@ func TestIntegrationCronNotifyAndSummary(t *testing.T) {
 		t.Fatalf("runs list missing skipped summary: %v", runs)
 	}
 }
+
+func TestIntegrationCronSpendEndpoint(t *testing.T) {
+	f := newCronFixture(t)
+
+	resp, out := postJSON(t, f.url(""), map[string]any{
+		"name":               "spendy",
+		"schedule_cron":      "0 9 * * *",
+		"monthly_budget_usd": 25.5,
+		"template":           map[string]any{"prompt": "p"},
+	}, f.auth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d (%v)", resp.StatusCode, out)
+	}
+	defID := out["id"].(string)
+
+	// Spawn a manual run and land its §9.4 cost inputs (1h finished VM at
+	// $0.02/h + 1M claude-sonnet input tokens ≈ $3 from the bundled model
+	// price table — the same table the scheduler's cap check uses).
+	_, trig := postJSON(t, f.url("/"+defID+"/trigger"), map[string]any{}, f.auth())
+	sessionID := trig["agent_session_id"].(string)
+	started := time.Now().Add(-time.Hour)
+	finished := time.Now()
+	if _, err := f.pool.Exec(context.Background(), `
+		UPDATE agent_sessions SET state = 'completed', started_at = $2, finished_at = $3,
+		       cost_estimate = '{"usd_per_hour":0.02,"source":"bundled"}'::jsonb,
+		       usage = '{"input":1000000,"output":0,"total_tokens":1000000,"provenance":"measured","turns_completed":1}'::jsonb
+		WHERE id = $1`, sessionID, started, finished); err != nil {
+		t.Fatalf("seed cost inputs: %v", err)
+	}
+	if _, err := f.pool.Exec(context.Background(), `
+		INSERT INTO cron_agent_session_runs (cron_session_id, trigger, state, skip_reason, started_at, finished_at)
+		VALUES ($1, 'scheduled', 'skipped', 'precheck', now(), now())`, defID); err != nil {
+		t.Fatalf("seed skip row: %v", err)
+	}
+
+	resp, spend := sendJSON(t, "GET", f.url("/"+defID+"/spend"), nil, f.auth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("spend status = %d (%v)", resp.StatusCode, spend)
+	}
+	monthStart, _ := time.Parse(time.RFC3339, spend["month_start"].(string))
+	wantStart := time.Date(time.Now().Year(), time.Now().Month(), 1, 0, 0, 0, 0, time.UTC)
+	if !monthStart.Equal(wantStart) {
+		t.Fatalf("month_start = %v, want %v", monthStart, wantStart)
+	}
+	if spend["budget_usd"] != 25.5 {
+		t.Fatalf("budget_usd = %v, want 25.5", spend["budget_usd"])
+	}
+	mtd, ok := spend["month_to_date_usd"].(map[string]any)
+	if !ok {
+		t.Fatalf("month_to_date_usd missing: %v", spend)
+	}
+	vm, tokens, total := mtd["vm_usd"].(float64), mtd["tokens_usd"].(float64), mtd["total_usd"].(float64)
+	if vm < 0.019 || vm > 0.021 {
+		t.Fatalf("vm_usd = %v, want 1h × $0.02", vm)
+	}
+	if tokens < 2.99 || tokens > 3.01 {
+		t.Fatalf("tokens_usd = %v, want ~3.0 (1M claude-sonnet input tokens)", tokens)
+	}
+	if total < vm+tokens-0.0001 || total > vm+tokens+0.0001 {
+		t.Fatalf("total_usd = %v, want vm+tokens (%v+%v)", total, vm, tokens)
+	}
+	// The skipped tick is counted but adds nothing to the spend.
+	if spend["runs_count"] != float64(1) || spend["skipped_count"] != float64(1) {
+		t.Fatalf("counts = %v/%v, want 1/1", spend["runs_count"], spend["skipped_count"])
+	}
+
+	// A definition without a cap reports budget_usd as JSON null.
+	_, def2 := postJSON(t, f.url(""), map[string]any{
+		"name": "uncapped", "schedule_cron": "0 9 * * *", "template": map[string]any{"prompt": "p"},
+	}, f.auth())
+	_, spend2 := sendJSON(t, "GET", f.url("/"+def2["id"].(string)+"/spend"), nil, f.auth())
+	if v, ok := spend2["budget_usd"]; !ok || v != nil {
+		t.Fatalf("uncapped budget_usd = %v (ok=%v), want null", v, ok)
+	}
+
+	// 404 scoping: another project's cron id is not visible.
+	if r, _ := sendJSON(t, "GET", f.url("/00000000-0000-0000-0000-000000000000/spend"), nil, f.auth()); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown cron spend status = %d, want 404", r.StatusCode)
+	}
+}
+
+func TestIntegrationCronPatchNullClear(t *testing.T) {
+	f := newCronFixture(t)
+
+	resp, out := postJSON(t, f.url(""), map[string]any{
+		"name":                   "clearable",
+		"schedule_cron":          "0 9 * * *",
+		"monthly_budget_usd":     25.5,
+		"disable_after_failures": 3,
+		"precheck_url":           "https://ops.example.test/ready",
+		"template":               map[string]any{"prompt": "p"},
+	}, f.auth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d (%v)", resp.StatusCode, out)
+	}
+	defID := out["id"].(string)
+
+	// Absent fields stay unchanged (§9.3 null-clearing: absent = unchanged).
+	if _, patched := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"enabled": true}, f.auth()); patched["monthly_budget_usd"] != 25.5 || patched["disable_after_failures"] != float64(3) || patched["precheck_url"] != "https://ops.example.test/ready" {
+		t.Fatalf("absent PATCH must leave guardrails unchanged: %v", patched)
+	}
+
+	// Explicit nulls clear (null = clear): the response omits the unset
+	// guardrails and the columns are stored as NULL.
+	_, cleared := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{
+		"monthly_budget_usd":     nil,
+		"disable_after_failures": nil,
+		"precheck_url":           nil,
+	}, f.auth())
+	if cleared["monthly_budget_usd"] != nil || cleared["disable_after_failures"] != nil || cleared["precheck_url"] != nil {
+		t.Fatalf("null PATCH must clear the guardrails: %v", cleared)
+	}
+	var monthly, disable, precheck *float64
+	var disableInt *int
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT monthly_budget_usd, disable_after_failures, precheck_url
+		FROM cron_agent_sessions WHERE id = $1`, defID).Scan(
+		&monthly, &disableInt, &precheck); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	_ = disable
+	if monthly != nil || disableInt != nil || precheck != nil {
+		t.Fatalf("cleared columns = %v/%v/%v, want NULL/NULL/NULL", monthly, disableInt, precheck)
+	}
+
+	// A value sets again; clearing an already-unset field is a no-op.
+	_, reset := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"monthly_budget_usd": 10.0}, f.auth())
+	if reset["monthly_budget_usd"] != 10.0 {
+		t.Fatalf("value PATCH must set: %v", reset)
+	}
+	if r, cleared2 := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"precheck_url": nil}, f.auth()); r.StatusCode != http.StatusOK || cleared2["precheck_url"] != nil {
+		t.Fatalf("null-clear of an unset field must be a 200 no-op: %d %v", r.StatusCode, cleared2)
+	}
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE cron_agent_sessions SET disable_after_failures = 2 WHERE id = $1`, defID); err != nil {
+		t.Fatalf("seed disable: %v", err)
+	}
+	if _, kept := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"notify": "off"}, f.auth()); kept["disable_after_failures"] != float64(2) {
+		t.Fatalf("unrelated PATCH must keep disable_after_failures: %v", kept)
+	}
+
+	// A present VALUE still validates (§9.3 bounds unchanged).
+	if r, _ := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"disable_after_failures": 0}, f.auth()); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("disable_after_failures 0 status = %d, want 400", r.StatusCode)
+	}
+	if r, _ := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"precheck_url": "ftp://x"}, f.auth()); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad precheck_url status = %d, want 400", r.StatusCode)
+	}
+}

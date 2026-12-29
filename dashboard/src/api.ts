@@ -204,3 +204,72 @@ export function triggerCronSession(orgId: string, projectId: string, cronId: str
 export function cronRunTranscriptUrl(orgId: string, projectId: string, cronId: string, runId: string): string {
 	return `/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}/runs/${runId}/transcript`;
 }
+
+// --- Month-to-date spend (§9.3/§9.4) ---
+
+// CronSpend is the GET .../cron-agent-sessions/{id}/spend aggregate: the
+// monthly-cap check's own numbers over the UTC calendar-month window.
+export interface CronSpend {
+	month_start: string;
+	budget_usd?: number | null;
+	month_to_date_usd: { vm_usd: number; tokens_usd: number; total_usd: number };
+	runs_count: number;
+	skipped_count: number;
+}
+
+export function getCronSessionSpend(orgId: string, projectId: string, cronId: string): Promise<CronSpend> {
+	return apiCall<CronSpend>(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}/spend`);
+}
+
+// --- Agent sessions (§7.1) ---
+
+export interface AgentSession {
+	id: string;
+	project_id: string;
+	state: string;
+	template?: { prompt?: string; image?: string };
+	error?: string;
+	started_at?: string;
+	finished_at?: string;
+	created_at: string;
+}
+
+export interface AgentSessionCreateInput {
+	prompt: string;
+	image?: string;
+	entrypoint?: string[];
+	args?: string[];
+	budget_usd?: number;
+	timeout_seconds?: number;
+}
+
+export function listAgentSessions(orgId: string, projectId: string): Promise<AgentSession[]> {
+	return apiCall<AgentSession[]>(`/v1/orgs/${orgId}/projects/${projectId}/agent-sessions`);
+}
+
+export function createAgentSession(orgId: string, projectId: string, input: AgentSessionCreateInput): Promise<AgentSession> {
+	// POST .../agent-sessions takes the §6.2 template directly.
+	return apiCall<AgentSession>(`/v1/orgs/${orgId}/projects/${projectId}/agent-sessions`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(input),
+	});
+}
+
+// parseListField accepts a JSON array string or a comma-separated list
+// (the §6.3 entrypoint/args overrides are string arrays).
+export function parseListField(raw: string): string[] | undefined {
+	const trimmed = raw.trim();
+	if (!trimmed) return undefined;
+	if (trimmed.startsWith("[")) {
+		const parsed = JSON.parse(trimmed) as unknown;
+		if (!Array.isArray(parsed) || parsed.some((v) => typeof v !== "string")) {
+			throw new Error("expected a JSON array of strings");
+		}
+		return parsed as string[];
+	}
+	return trimmed
+		.split(",")
+		.map((part) => part.trim())
+		.filter((part) => part !== "");
+}
