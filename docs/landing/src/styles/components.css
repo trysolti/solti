@@ -1,21 +1,22 @@
-/* Component treatments — ported from @scarcity/web/src/design/components.css
-   (§12.4): border-separated cards, shadows on hover/floating only. */
+/* Component treatments — flat surfaces, hairline borders, restrained
+   shadows (hover only). The quickstart terminal is the one dark surface:
+   brand near-black with the ramp gold as the prompt accent, mono only. */
 
 /* ---------- cards ---------- */
 .card {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  padding: 18px;
+  padding: 20px;
+}
+
+.card.float {
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .card.float:hover {
+  border-color: var(--line-strong);
   box-shadow: var(--shadow-hover);
-}
-
-.card-pad-lg {
-  padding: 24px;
-  border-radius: var(--r-lg);
 }
 
 /* ---------- buttons ---------- */
@@ -27,16 +28,18 @@
   border: 1px solid var(--line-strong);
   background: var(--card);
   color: var(--ink);
-  padding: 8px 14px;
-  font-size: 13px;
+  padding: 8px 16px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .btn:hover {
   background: var(--page-deep);
+  color: var(--ink);
+  text-decoration: none;
 }
 
 .btn.primary {
@@ -46,16 +49,14 @@
 }
 
 .btn.primary:hover {
-  background: var(--accent-strong);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-on);
 }
 
-.btn.ghost {
-  border-color: transparent;
-  background: transparent;
-}
-
-.btn.ghost:hover {
-  background: var(--page-deep);
+.btn.primary:active {
+  background: var(--accent-active);
+  border-color: var(--accent-active);
 }
 
 /* icon button (theme toggle) */
@@ -63,9 +64,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text-2);
@@ -79,30 +80,59 @@
   color: var(--ink);
 }
 
-/* ---------- chips / badges ---------- */
-.chip {
-  display: inline-flex;
+/* ---------- quickstart terminal ---------- */
+.terminal {
+  background: var(--term-bg);
+  border: 1px solid var(--term-line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(10, 12, 16, 0.16);
+}
+
+.terminal-bar {
+  display: flex;
   align-items: center;
-  gap: 5px;
-  border-radius: 999px;
-  padding: 2px 9px;
-  font-size: 11px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--term-line);
+  background: var(--term-bar);
 }
 
-.chip.good {
-  background: var(--ok-soft);
-  color: var(--cap-good);
-}
-.chip.neutral {
-  background: var(--chip);
-  color: var(--text-2);
-}
-
-.chip .dot {
-  width: 6px;
-  height: 6px;
+.terminal-bar .light {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--term-line);
+}
+
+.terminal-title {
+  margin-left: 8px;
+  color: var(--term-dim);
+}
+
+.terminal-body {
+  margin: 0;
+  padding: 16px 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-x: auto;
+  color: var(--term-text);
+}
+
+.terminal-body .line {
+  white-space: pre;
+}
+
+.terminal-body .prompt {
+  color: var(--term-accent);
+  font-weight: 700;
+  user-select: none;
+}
+
+.terminal-body .cmd {
+  color: var(--term-text);
+}
+
+.terminal-body .comment {
+  color: var(--term-dim);
 }

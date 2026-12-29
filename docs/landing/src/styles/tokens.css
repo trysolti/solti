@@ -1,93 +1,87 @@
 /*
- * Design tokens — ported verbatim from the scarcity design language
- * (@scarcity/web/src/design/tokens.css, LOCKED §12): one brand accent,
- * semantic capacity ramp, radii 10–16px, light/dark chrome. Map/chart
- * series tokens are omitted — this landing page has no charts or maps.
+ * Solti design tokens — warm orange ramp taken from the logo gradient
+ * (#F7B23C → #FF550E). Light theme anchors the UI accent on #c2410c, a
+ * darker step of the ramp that holds WCAG AA on the warm paper surfaces;
+ * hover/active walk down the ramp (#b03a0b, #a6370a), lighter steps
+ * (#d9541c / #ef6c2e / #fb923c) stay available for tints. Dark theme flips
+ * to the ramp's gold end #f7b23c on the near-black Solti surfaces
+ * (#0b0d12 page, #12151d card, #d5d9e2 body text). Flat surfaces, hairline
+ * lines, restrained low-alpha shadows on hover only.
  */
+
+:root {
+  /* type — self-hosted via @fontsource-variable (imported in main.tsx) */
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace,
+    "SF Mono", Menlo, Consolas, monospace;
+  --font-serif: "Source Serif 4 Variable", "Source Serif 4", Georgia,
+    "Times New Roman", serif;
+
+  /* radii — restrained, no blob shapes */
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+}
 
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* surfaces */
-  --page: #f8f9fc;
-  --page-deep: #f1f2f6;
+  /* warm paper surfaces */
+  --page: #faf9f7;
+  --page-deep: #f3f0eb;
   --card: #ffffff;
-  --card-raised: #ffffff;
-  --chip: #f4f5f9;
 
-  /* ink & text */
-  --ink: #0d0c22;
-  --text-2: #3a3a4a;
-  --text-3: #707080;
+  /* ink */
+  --ink: #1c1917;
+  --text-2: #44403c;
+  --text-3: #78716c;
 
-  /* chrome */
-  --line: #e4e7ee;
-  --line-strong: #d3d7e2;
+  /* hairline chrome */
+  --line: #e8e3db;
+  --line-strong: #d8d2c8;
 
-  /* single brand accent */
-  --accent: #5b5bd6;
-  --accent-strong: #4646c6;
-  --accent-soft: #eeeefc;
+  /* brand accent — darker ramp steps for AA contrast on paper */
+  --accent: #c2410c;
+  --accent-hover: #b03a0b;
+  --accent-active: #a6370a;
+  --accent-soft: #fbeadb;
   --accent-on: #ffffff;
 
-  /* semantic capacity ramp (data hues; kept across themes) */
-  --cap-good: #0e9f6e;
-  --cap-warn: #d97706;
-  --cap-scarce: #e5484d;
+  /* shadows — hover only, low alpha */
+  --shadow-hover: 0 6px 16px rgba(28, 25, 23, 0.08);
 
-  /* status/semantic */
-  --ok: #0e9f6e;
-  --warn: #d97706;
-  --err: #e5484d;
-  --ok-soft: #e7f6f0;
-  --warn-soft: #fdf3e4;
-  --err-soft: #fdecec;
-
-  /* shadows: hover / floating only (§12.2) */
-  --shadow-hover: 0 8px 24px rgba(13, 12, 34, 0.08);
-  --shadow-float: 0 16px 40px rgba(13, 12, 34, 0.14);
-
-  /* radii 10–16px (§12.2) */
-  --r-sm: 10px;
-  --r-md: 12px;
-  --r-lg: 16px;
+  /* quickstart terminal keeps the dark Solti surface in both themes */
+  --term-bg: #0d1016;
+  --term-bar: #12151d;
+  --term-line: #232833;
+  --term-text: #d5d9e2;
+  --term-dim: #8b93a2;
+  --term-accent: #f7b23c;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* chrome darkens to the #14151A family; cards one step lighter (§12.2) */
-  --page: #0f1014;
-  --page-deep: #0b0c10;
-  --card: #14151a;
-  --card-raised: #1b1c22;
-  --chip: #1e1f26;
+  /* near-black Solti surfaces, cards one step lighter */
+  --page: #0b0d12;
+  --page-deep: #0e1118;
+  --card: #12151d;
 
-  --ink: #f2f3f7;
-  --text-2: #b9bac5;
-  --text-3: #80828f;
+  --ink: #eef1f7;
+  --text-2: #d5d9e2;
+  --text-3: #8a93a1;
 
-  --line: #2a2b33;
-  --line-strong: #3a3b45;
+  --line: #242a35;
+  --line-strong: #343b48;
 
-  --accent: #7b7bf0;
-  --accent-strong: #9292f5;
-  --accent-soft: #1e1e30;
-  --accent-on: #0f1014;
+  /* brand accent jumps to the logo gradient's gold end */
+  --accent: #f7b23c;
+  --accent-hover: #f9c25e;
+  --accent-active: #f0a42a;
+  --accent-soft: #2a2113;
+  --accent-on: #0b0d12;
 
-  /* data hues: kept, saturation/brightness raised one step (§12.2) */
-  --cap-good: #2dd88a;
-  --cap-warn: #fbbf24;
-  --cap-scarce: #ff6b6e;
-
-  --ok: #2dd88a;
-  --warn: #fbbf24;
-  --err: #ff6b6e;
-  --ok-soft: #12241c;
-  --warn-soft: #241c12;
-  --err-soft: #2a1618;
-
-  --shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.6);
+  --shadow-hover: 0 6px 16px rgba(0, 0, 0, 0.35);
 }

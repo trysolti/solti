@@ -6,7 +6,7 @@ sidebar_position: 5
 
 # Storage and registry
 
-## Storage providers (spec §3.3)
+## Storage providers
 
 ```yaml
 storage:
@@ -16,12 +16,12 @@ storage:
   endpoint: ""          # only for s3compat
 ```
 
-- **`builtin` (default)** — the Compose/Helm-bundled **MinIO** (the RustFS drop-in via `SOLTI_BUILTIN_STORE_IMAGE`; the Compose default image is `rustfs/rustfs` because `minio/minio` was stripped from Docker Hub upstream) exposed as `s3compat` with a generated root credential pair. Default when no external bucket is configured.
+- **`builtin` (default)** — the Compose/Helm-bundled **MinIO** (the RustFS drop-in via `SOLTI_BUILTIN_STORE_IMAGE`; the Compose default image is `rustfs/rustfs`) exposed as `s3compat` with a generated root credential pair. Default when no external bucket is configured.
 - **External providers** (`gcs`, `s3`, `azblob`, `s3compat`) use **Host-IAM-derived credentials** (ADC / instance profile / managed identity) — never static user keys. `bucket` is mandatory; `endpoint` only applies to `s3compat`.
 
-Workspaces and `chat.jsonl` transcripts are written here; sessions reach them via **presigned GET/PUT URLs** in the bootstrap bundle — the VM itself holds no storage credentials (spec §7.2).
+Workspaces and `chat.jsonl` transcripts are written here; sessions reach them via **presigned GET/PUT URLs** in the bootstrap bundle — the VM itself holds no storage credentials.
 
-## Registry providers (spec §3.4)
+## Registry providers
 
 ```yaml
 registry:
@@ -35,7 +35,7 @@ registry:
 
 ## Baked vs stock worker images
 
-`deployment.vm.image` selects how worker VMs are built (spec §7.4):
+`deployment.vm.image` selects how worker VMs are built:
 
 ### `baked`
 
@@ -45,7 +45,7 @@ One-command Packer bake against your own account, authenticated with host-attach
 solti bake-image --cloud gcp --region us-central1 [--var key=val] [--pin]
 ```
 
-Runs `deploy/packer/<cloud>.pkr.hcl` (GCP / AWS / Azure templates), installs the pinned agent runtime, `soltivm-init`, and container runtime, and produces image family `solti-worker-1` (default `image_family`; semver-suffixed families per spec §7.4) in **your** account. With `--pin` the produced image ref is recorded locally (`~/.solti/image-pin.json`). See [Worker images](../deployment/worker-images).
+Runs `deploy/packer/<cloud>.pkr.hcl` (GCP / AWS / Azure templates), installs the pinned agent runtime, `soltivm-init`, and container runtime, and produces image family `solti-worker-1` (default `image_family`; semver-suffixed image families) in **your** account. With `--pin` the produced image ref is recorded locally (`~/.solti/image-pin.json`). See [Worker images](../deployment/worker-images).
 
 ### `stock`
 

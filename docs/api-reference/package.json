@@ -2,11 +2,11 @@
   "name": "solti-api-reference",
   "version": "4.0.0",
   "private": true,
-  "description": "Standalone Redocly API reference for the Solti Scheduler API (v4 public surface).",
+  "description": "Standalone Redocly API reference for the Solti Scheduler API.",
   "license": "UNLICENSED",
   "scripts": {
     "lint": "redocly lint openapi.yaml",
-    "build": "redocly build-docs openapi.yaml --output api-reference-build/index.html --title \"Solti API Reference\" --disableGoogleFont --theme.openapi.hideDownloadButton=true --theme.openapi.theme.colors.primary.main=#334155 --theme.openapi.theme.typography.fontFamily=Inter --theme.openapi.generateCodeSamples.languages.0.lang=curl --theme.openapi.generateCodeSamples.languages.1.lang=python"
+    "build": "redocly build-docs openapi.yaml --output api-reference-build/index.html --title \"Solti API Reference\" --disableGoogleFont --theme.openapi.hideDownloadButton=true --theme.openapi.theme.colors.primary.main=#d97706 --theme.openapi.theme.typography.fontFamily=Inter --theme.openapi.generateCodeSamples.languages.0.lang=curl --theme.openapi.generateCodeSamples.languages.1.lang=python"
   },
   "devDependencies": {
     "@redocly/cli": "^1.34.2"

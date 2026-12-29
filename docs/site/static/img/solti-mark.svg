@@ -1,0 +1,9 @@
+<svg width="169" height="236" viewBox="0 0 169 236" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Solti mark — extracted from the official Solti wordmark SVG
+       (solti/current/solti-landing/public/images/logo/logo-dark.svg). -->
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M102.732 0C126.576 9.00105e-07 149.543 8.51604 167.565 23.8638C170.929 26.7284 170.91 31.8217 167.786 34.9459L143.744 58.9877C140.62 62.1119 140.648 67.158 143.513 70.5218C158.861 88.544 167.377 111.511 167.377 135.355C167.377 161.877 156.841 187.313 138.087 206.066C119.334 224.82 93.8988 235.355 67.3774 235.355C43.5329 235.355 20.566 226.839 2.54382 211.492C-0.819982 208.627 -0.800848 203.534 2.32335 200.41L67.3774 135.355L102.732 100L37.6788 165.054C34.5546 168.178 29.4613 168.197 26.5967 164.834C11.2486 146.811 2.73191 123.845 2.73191 100C2.73192 73.4784 13.2683 48.0427 32.0219 29.2891C50.7755 10.5357 76.2106 0.000123249 102.732 0Z" fill="url(#paint0_linear_36_2)"/>
+  <linearGradient id="paint0_linear_36_2" x1="169.999" y1="30" x2="-0.000541753" y2="202.999" gradientUnits="userSpaceOnUse">
+<stop stop-color="#F7B23C"/>
+<stop offset="1" stop-color="#FF550E"/>
+</linearGradient>
+</svg>

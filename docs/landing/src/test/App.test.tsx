@@ -16,11 +16,16 @@ describe("docs landing App", () => {
     for (const link of screen.getAllByRole("link", { name: "API Reference" })) {
       expect(link).toHaveAttribute("href", "https://api.docs.solti.run");
     }
+    // the quickstart CTA must keep pointing at the docs quickstart page
+    expect(screen.getByRole("link", { name: /quickstart/i })).toHaveAttribute(
+      "href",
+      "https://docs.solti.run/getting-started/quickstart/",
+    );
     expect(screen.getByText("docker compose up -d --build")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /switch to dark mode/i })).toBeInTheDocument();
   });
 
-  it("flips data-theme on the root and persists the override (scarcity theme contract)", async () => {
+  it("flips data-theme on the root and persists the override (solti theme contract)", async () => {
     localStorage.removeItem("solti.theme");
     const user = userEvent.setup();
     render(<App />);

@@ -5,7 +5,7 @@ import { cleanup } from "@testing-library/react";
 afterEach(() => cleanup());
 
 /* jsdom shims — matchMedia is required by the theme hook
-   (prefers-color-scheme default, mirroring @scarcity/web). */
+   (prefers-color-scheme default). */
 if (!window.matchMedia) {
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,

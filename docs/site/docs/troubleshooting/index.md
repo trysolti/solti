@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting"
-description: "Failure modes grounded in the v4 code and spec, with conservative fixes."
+description: "Failure modes grounded in the code, with conservative fixes."
 sidebar_position: 1
 slug: /troubleshooting
 ---

@@ -6,7 +6,7 @@ sidebar_position: 2
 
 # Quickstart
 
-This guide brings up the complete single-node stack from [`deploy/docker-compose`](https://github.com/solti-oss/solti/tree/main/deploy/docker-compose): `solti-api`, `solti-scheduler`, `solti-session-gateway`, the dashboard, Postgres 18, Redis, the built-in object store, and the built-in registry (spec §10.1). For the full service reference see [Docker Compose reference](../deployment/docker-compose).
+This guide brings up the complete single-node stack from [`deploy/docker-compose`](https://github.com/solti-oss/solti/tree/main/deploy/docker-compose): `solti-api`, `solti-scheduler`, `solti-session-gateway`, the dashboard, Postgres 18, Redis, the built-in object store, and the built-in registry. For the full service reference see [Docker Compose reference](../deployment/docker-compose).
 
 Prerequisites: Docker with Compose v2, and a machine that can reach your cloud when you enable real provisioning.
 
@@ -27,7 +27,7 @@ SOLTI_SECRETS_KEY=<random-32+-bytes>
 POSTGRES_PASSWORD=<password>
 SOLTI_BOOTSTRAP_USER_PASSWORD=<admin-password>
 
-# Provisioning (spec §3): exactly one cloud.
+# Provisioning: exactly one cloud.
 # The default `fake` cloud provisions nothing — it exists so the
 # packaging stack boots without cloud credentials.
 SOLTI_DEPLOYMENT_CLOUD=gcp            # gcp | aws | azure
@@ -48,7 +48,7 @@ docker compose logs -f api   # migrations, then first-boot bootstrap, then "list
 
 ## 2. First-boot bootstrap
 
-At startup, after migrations, `solti-api` applies the bootstrap declaration from the `SOLTI_BOOTSTRAP_*` variables in your `.env` (spec §5): it creates one user, one org, and one project inside a single transaction, guarded by a digest so re-runs are idempotent ([Troubleshooting](../troubleshooting/common-issues#bootstrap-re-runs)).
+At startup, after migrations, `solti-api` applies the bootstrap declaration from the `SOLTI_BOOTSTRAP_*` variables in your `.env`: it creates one user, one org, and one project inside a single transaction, guarded by a digest so re-runs are idempotent ([Troubleshooting](../troubleshooting/common-issues#bootstrap-re-runs)).
 
 Defaults from `.env.example`:
 
@@ -61,7 +61,7 @@ Defaults from `.env.example`:
 
 ## 3. Log in
 
-Open `http://localhost:8080` (the dashboard, API, and gateway are same-origin behind one nginx) and sign in with the bootstrap email and password. Because the user is a member of exactly one org with exactly one project, the dashboard lands you directly on the project page (spec §5.3).
+Open `http://localhost:8080` (the dashboard, API, and gateway are same-origin behind one nginx) and sign in with the bootstrap email and password. Because the user is a member of exactly one org with exactly one project, the dashboard lands you directly on the project page.
 
 Prefer the API? Exchange the same credentials for a JWT:
 
@@ -89,7 +89,7 @@ curl -s -X POST http://localhost:8080/v1/orgs/main-org/projects/default/agent-se
 
 The template body fields are `prompt` (required), `system_prompt`, `model_provider`, `model`, `image`, `env` (sealed at rest), `vm` (optional shape hint), and `timeout_seconds` (60–86400, default 3600).
 
-Watch it move through its states — `scheduled → provisioning → booting → running → tearing_down → completed` (spec §7.1):
+Watch it move through its states — `scheduled → provisioning → booting → running → tearing_down → completed`:
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" \
@@ -107,14 +107,14 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 ```
 
 :::info
-With the default `fake` cloud the session reaches `provisioning` and stops there — nothing real is provisioned. Set `SOLTI_DEPLOYMENT_CLOUD` to `gcp`, `aws`, or `azure` with region and project/account/tenant id for real VMs, and make sure the host running the stack carries the attached cloud identity (spec §3).
+With the default `fake` cloud the session reaches `provisioning` and stops there — nothing real is provisioned. Set `SOLTI_DEPLOYMENT_CLOUD` to `gcp`, `aws`, or `azure` with region and project/account/tenant id for real VMs, and make sure the host running the stack carries the attached cloud identity.
 :::
 
 ## 5. What just happened
 
-1. The scheduler claimed the session (`scheduled`) and routed it to a zone via the `fixed_region_spot` router (spec §3.5).
-2. It provisioned a spot VM whose user-data contains only `SOLTI_API_URL` and a one-time 15-minute `SOLTI_VM_TOKEN` (spec §7.2).
+1. The scheduler claimed the session (`scheduled`) and routed it to a zone via the `fixed_region_spot` router.
+2. It provisioned a spot VM whose user-data contains only `SOLTI_API_URL` and a one-time 15-minute `SOLTI_VM_TOKEN`.
 3. `soltivm-init` on the VM exchanged the token for a bootstrap bundle (image ref, prompt/env, presigned workspace URLs, tunnel join token), then joined the gateway tunnel **outbound**.
-4. When you are done viewing, 15 minutes without a viewer triggers the idle kill and teardown (spec §8).
+4. When you are done viewing, 15 minutes without a viewer triggers the idle kill and teardown.
 
 Continue with [Your first cron session](./first-cron-session), or read the [Docker Compose reference](../deployment/docker-compose) and the [config file reference](../configuration/config-file).

@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # Environment overrides
 
-Every config key is overridable by env: **`SOLTI_` + the upper-snake YAML path** (spec §3.1) — e.g. `SOLTI_DEPLOYMENT_CLOUD` overrides `deployment.cloud`. YAML wins parsing order is: file → env → defaults → validation, so env always beats the file.
+Every config key is overridable by env: **`SOLTI_` + the upper-snake YAML path** — e.g. `SOLTI_DEPLOYMENT_CLOUD` overrides `deployment.cloud`. YAML wins parsing order is: file → env → defaults → validation, so env always beats the file.
 
 ## Examples
 

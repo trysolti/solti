@@ -21,7 +21,7 @@ const STEPS = [
 
 export function HowItWorks() {
   return (
-    <section className="section">
+    <section className="section section-how">
       <div className="shell">
         <div className="section-head">
           <h2>How it works</h2>
@@ -29,8 +29,8 @@ export function HowItWorks() {
         </div>
         <div className="steps">
           {STEPS.map((s, i) => (
-            <div className="card step" key={s.title}>
-              <span className="step-num mono">{i + 1}</span>
+            <div className="card float step" key={s.title}>
+              <span className="label mono step-label">Step {i + 1}</span>
               <h3>{s.title}</h3>
               <p>{s.body}</p>
             </div>

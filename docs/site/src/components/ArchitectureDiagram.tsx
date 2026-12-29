@@ -2,7 +2,7 @@ import React from "react";
 
 // Static SVG diagram of the Solti runtime topology: control plane + data
 // services, the single worker VM per session, and the viewer path. The
-// worker talks to the control plane strictly outbound (spec §7.2/§7.3).
+// worker talks to the control plane strictly outbound.
 export default function ArchitectureDiagram(): React.JSX.Element {
   return (
     <svg
@@ -26,8 +26,8 @@ export default function ArchitectureDiagram(): React.JSX.Element {
       </defs>
 
       <style>{`
-        .box { fill: #f5f7ff; stroke: #4f6df5; stroke-width: 1.5; rx: 8; }
-        .boxdark { fill: #1e2440; stroke: #7d93f9; stroke-width: 1.5; }
+        .box { fill: #fff7ed; stroke: #ef6c2e; stroke-width: 1.5; rx: 8; }
+        .boxdark { fill: #1d1712; stroke: #f7b23c; stroke-width: 1.5; }
         .data { fill: #f4faf6; stroke: #2e9e6b; stroke-width: 1.5; }
         .datadark { fill: #17251e; stroke: #3fbf87; stroke-width: 1.5; }
         .svc { font-size: 14px; font-weight: 600; }

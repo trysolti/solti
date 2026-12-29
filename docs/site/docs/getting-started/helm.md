@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # Install with Helm
 
-The `deploy/helm/solti` chart ships one deployment with **built-in Postgres 18, Redis, RustFS object store, and `registry:2`** sub-templates, each switchable to external stateful services (spec §10.2, decision B-4). This page covers the install; the full value-by-value reference lives in the [Helm reference](../deployment/helm).
+The `deploy/helm/solti` chart ships one deployment with **built-in Postgres 18, Redis, RustFS object store, and `registry:2`** sub-templates, each switchable to external stateful services. This page covers the install; the full value-by-value reference lives in the [Helm reference](../deployment/helm).
 
 Prerequisites: Kubernetes (the chart is tested end-to-end on k3s), Helm 3, and a cluster node that carries your cloud's attached identity if you enable real provisioning.
 
@@ -43,18 +43,18 @@ helm install solti ./deploy/helm/solti \
 
 | Value | Purpose |
 | --- | --- |
-| `deployment.cloud` / `deployment.region` / `deployment.project_id` | The single target cloud and its region/project (spec §3). `fake` = no-cloud smoke stack. |
+| `deployment.cloud` / `deployment.region` / `deployment.project_id` | The single target cloud and its region/project. `fake` = no-cloud smoke stack. |
 | `bootstrap.user_password` | **Required** while `bootstrap.enabled: true` (the default) — or provide it via `bootstrap.existing_password_secret`. |
 | `auth.jwt_secret`, `security.secrets_key` | Generated via `randAlphaNum` when left empty; set them to persist across upgrades. |
-| `server.public_url`, `gateway.public_ws_url` | Public URLs handed to worker VMs in the bootstrap bundle (spec §7.2). |
+| `server.public_url`, `gateway.public_ws_url` | Public URLs handed to worker VMs in the bootstrap bundle. |
 | `storage.*`, `registry.*` | Built-in or external storage and registry ([Storage and registry](../concepts/storage-and-registry)). |
-| `postgres.builtin/external`, `redis.*`, `objectstore.*`, `registry2.*` | The existingCloudServices switches (spec §10.1). |
+| `postgres.builtin/external`, `redis.*`, `objectstore.*`, `registry2.*` | The existingCloudServices switches. |
 
 ## What happens after install
 
-1. Migrations are applied by `solti-api` at startup under a Postgres advisory lock (spec §6.1).
-2. The bootstrap Job maps `bootstrap.*` into a Secret and runs the §5 declarative bootstrap; a generated `sk_` key (if configured) is written once to the `bootstrap-result` volume, never logged again (spec §5.2).
-3. HPAs scale `api` 1→5, `scheduler` 1→3, and `session-gateway` 1→5; scheduler replicas are safe by construction (`FOR UPDATE SKIP LOCKED` claiming + Redis locks/cooldowns, spec §10.2).
+1. Migrations are applied by `solti-api` at startup under a Postgres advisory lock.
+2. The bootstrap Job maps `bootstrap.*` into a Secret and runs the declarative bootstrap; a generated `sk_` key (if configured) is written once to the `bootstrap-result` volume, never logged again.
+3. HPAs scale `api` 1→5, `scheduler` 1→3, and `session-gateway` 1→5; scheduler replicas are safe by construction (`FOR UPDATE SKIP LOCKED` claiming + Redis locks/cooldowns).
 
 Verify:
 

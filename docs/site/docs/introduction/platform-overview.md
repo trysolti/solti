@@ -1,6 +1,6 @@
 ---
 title: "Platform overview"
-description: "What the Solti Scheduler is, where it fits, and what ships in the open-source v4."
+description: "What the Solti Scheduler is, where it fits, and what ships in the open-source distribution."
 sidebar_position: 2
 ---
 
@@ -14,14 +14,14 @@ Solti Scheduler is a **self-hostable scheduler for AI agent sessions**. You defi
 4. lets a human view the live session,
 5. and tears the VM down when the session is done.
 
-Recurring agent sessions run on cron schedules with timezone support and concurrency policies (spec §1).
+Recurring agent sessions run on cron schedules with timezone support and concurrency policies.
 
 ## Positioning
 
-> "Kubernetes Jobs + CronJobs for agent sessions, **without the cluster**." (spec §1)
+> "Kubernetes Jobs + CronJobs for agent sessions, **without the cluster**."
 
 - **Single VM node per session** — each agent session gets its own VM; there is no shared node pool to manage.
-- **Single cloud per deployment** — one deployment targets exactly one of `gcp`, `aws`, or `azure`, using the **host's attached identity** (ADC, instance profile, or managed identity). No cross-cloud routing, ever (spec §3).
+- **Single cloud per deployment** — one deployment targets exactly one of `gcp`, `aws`, or `azure`, using the **host's attached identity** (ADC, instance profile, or managed identity). No cross-cloud routing, ever.
 - **No Solti-operated fleet** — workers run in *your* cloud account, under your IAM.
 
 ## What is in the box
@@ -38,18 +38,17 @@ Recurring agent sessions run on cron schedules with timezone support and concurr
 | RustFS / MinIO | — | Built-in S3-compatible workspace and chat-log storage |
 | `registry:2` | — | Built-in OCI registry for session images |
 
-(spec §2)
 
-## What v4 deliberately does *not* have
 
-The open-source v4 has **no SaaS surface** (spec decision B-1, spec §1.1): no plans, no billing, no credits, no 402 quota gates, no Connections/Workload Identity Federation, no admin dashboard. The only cost-related feature kept is **estimated** cloud-cost visibility per session, derived from provider price data (spec §11) — see [Cost estimation](../concepts/cost-estimation).
+## Self-hosted, estimation-only
+
+Solti is fully self-hosted: everything above runs in **your** infrastructure, against **your** cloud account. There are no plans, billing, quotas, or payment flows, and there is no vendor lock-in — your sessions, workspaces, and images live in your own account. The only cost-related feature is **estimated** cloud-cost visibility per session, derived from provider price data — see [Cost estimation](../concepts/cost-estimation).
 
 ## Licensing
 
-Apache-2.0 / MIT per-artifact split (open decision F-1, spec §0/§1 — to be finalized before the first public release).
+Apache-2.0 / MIT per-artifact split.
 
 ## Next steps
 
 - Run the single-node stack in minutes: [Quickstart](../getting-started/quickstart).
 - Understand the moving parts: [Architecture](./architecture).
-- Coming from the v3 platform: [Migrating from v3](./migrating-from-v3).

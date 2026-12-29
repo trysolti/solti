@@ -6,13 +6,13 @@ sidebar_position: 1
 
 # Common issues
 
-Failure modes grounded in the v4 implementation and spec — no invented error strings; anything quoted here comes from the code.
+Failure modes grounded in the implementation — no invented error strings; anything quoted here comes from the code.
 
 ## Bootstrap re-runs
 
 **Symptom**: restart the stack and wonder whether bootstrap will run again; or a changed bootstrap declaration fails to apply.
 
-Behavior (spec §5.2):
+Behavior:
 
 - Bootstrap runs **only** when `SOLTI_BOOTSTRAP_FILE` is set **or** any `SOLTI_BOOTSTRAP_*` env is present; otherwise it is a no-op.
 - A `bootstrap_state` singleton stores the SHA-256 digest of the effective declaration:
@@ -29,7 +29,7 @@ The generated API key (if configured) is written once to `/data/bootstrap-result
 
 **Symptom**: a cron (or agent) session sits in `booting`; the prompt "hasn't run".
 
-Behavior (spec §9.1, §7.1):
+Behavior:
 
 - Cron prompts are **auto-dispatched on tunnel connect** — not at spawn. The session must be live and joined to the gateway first.
 - `booting` covers VM init **plus** tunnel connect; a VM that never connects (wrong `SOLTI_SERVER_PUBLIC_URL` / `gateway.public_ws_url`, or a VM without outbound internet) stays in `booting` until the session fails.
@@ -40,7 +40,7 @@ Behavior (spec §9.1, §7.1):
 
 **Symptom**: a session you weren't watching disappeared after ~15 minutes.
 
-Behavior (spec §8):
+Behavior:
 
 - A `running` session with **no viewer for 15 minutes** is torn down (`idle_since` drives this).
 - Suppressed while the session is in `turn_running` (this is what keeps cron runs alive unattended) and while a viewer is connected.
@@ -53,9 +53,9 @@ Behavior (spec §8):
 
 Behavior:
 
-- `deployment.vm.spot` defaults to **`true`**; the `fixed_region_spot` router picks the zone with the best current spot capacity signal (round-robin over healthy zones otherwise) (spec §3.5).
+- `deployment.vm.spot` defaults to **`true`**; the `fixed_region_spot` router picks the zone with the best current spot capacity signal (round-robin over healthy zones otherwise).
 - Spot VMs can be preempted by the cloud at any time; the session will surface an error state. Re-run, or accept spot pricing as the trade-off — this is inherent to the "spot VM per session" model.
-- Redis **cooldowns** prevent provision/teardown thrash per session and per VM size; the hourly **orphan reaper** sweeps VMs whose session row is already terminal and tears them down idempotently (spec §8).
+- Redis **cooldowns** prevent provision/teardown thrash per session and per VM size; the hourly **orphan reaper** sweeps VMs whose session row is already terminal and tears them down idempotently.
 
 ## Configuration boot errors
 
@@ -83,8 +83,8 @@ Repeated failed logins return `429` ("too many login attempts") from the rate li
 
 - Cron expression must parse in `schedule_tz`.
 - `timeout_seconds` must be within **60–86400** (default 3600).
-- `concurrency_policy: replace` with `workspace_mode: ephemeral` is **rejected** (spec §9.3).
+- `concurrency_policy: replace` with `workspace_mode: ephemeral` is **rejected**.
 
 ## Still stuck?
 
-Check `/healthz`, `/readyz`, and `/metrics` on each Go service (spec §12), and `session_events` for the per-session audit trail.
+Check `/healthz`, `/readyz`, and `/metrics` on each Go service, and `session_events` for the per-session audit trail.

@@ -6,11 +6,11 @@ sidebar_position: 6
 
 # Cron agent sessions
 
-A **cron agent session** = a UTC/timezone-aware cron expression + a session template (spec §9, decision B-5). At each scheduler tick where the schedule is due, the scheduler spawns a linked `agent_session` (template copied, labeled `cron_session_id` / `cron_run_id`).
+A **cron agent session** = a UTC/timezone-aware cron expression + a session template. At each scheduler tick where the schedule is due, the scheduler spawns a linked `agent_session` (template copied, labeled `cron_session_id` / `cron_run_id`).
 
 ## Schedules
 
-Two fields define the schedule (spec §9.2):
+Two fields define the schedule:
 
 - `schedule_cron` — a 5-field cron expression,
 - `schedule_tz` — an IANA timezone, default `UTC`.
@@ -19,17 +19,17 @@ Two fields define the schedule (spec §9.2):
 
 ## Concurrency policies
 
-| `concurrency_policy` | Behavior when a previous run's session is still active (spec §9.1) |
+| `concurrency_policy` | Behavior when a previous run's session is still active |
 | --- | --- |
 | `forbid` (default) | Skip the tick, increment `skipped_count`, log `cron_skipped`; the schedule advances normally. |
 | `allow` | Always spawn. |
 | `replace` | Graceful-cancel the previous active run (teardown + sync), then spawn. |
 
-`replace` combined with `workspace_mode: ephemeral` is **rejected** by the API — replacing a run mid-turn with a fresh workspace has no defined semantics (spec §9.3).
+`replace` combined with `workspace_mode: ephemeral` is **rejected** by the API — replacing a run mid-turn with a fresh workspace has no defined semantics.
 
 ## Dispatch on tunnel connect
 
-The prompt is **auto-dispatched when the VM's tunnel connects** — not at spawn: the session must be live first (spec §9.1). While the turn runs, the standard 15-minute no-viewer [idle kill](./vm-lifecycle#4-idle-kill) is **suppressed**. On turn completion the API syncs `chat.jsonl` + the workspace volume and **immediately tears the VM down** (no lingering TTL).
+The prompt is **auto-dispatched when the VM's tunnel connects** — not at spawn: the session must be live first. While the turn runs, the standard 15-minute no-viewer [idle kill](./vm-lifecycle#4-idle-kill) is **suppressed**. On turn completion the API syncs `chat.jsonl` + the workspace volume and **immediately tears the VM down** (no lingering TTL).
 
 ## Workspaces
 
@@ -40,7 +40,7 @@ The prompt is **auto-dispatched when the VM's tunnel connects** — not at spawn
 
 ## Transcripts
 
-`chat.jsonl` is stored at `{workspace}/cron-runs/{runId}/chat.jsonl`; `session_events` rows give the indexed view for browsing. Live viewing during a run uses the standard viewer tunnel (spec §9.1). The transcript endpoint returns a `302` to a presigned URL (spec §9.3):
+`chat.jsonl` is stored at `{workspace}/cron-runs/{runId}/chat.jsonl`; `session_events` rows give the indexed view for browsing. Live viewing during a run uses the standard viewer tunnel. The transcript endpoint returns a `302` to a presigned URL:
 
 ```
 GET /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}/transcript
@@ -48,7 +48,7 @@ GET /v1/orgs/{orgId}/projects/{projectId}/cron-agent-sessions/{id}/runs/{runId}/
 
 ## Completion webhooks
 
-Configure `webhook_url` and Solti POSTs a JSON body on completion or failure (spec §9.1):
+Configure `webhook_url` and Solti POSTs a JSON body on completion or failure:
 
 ```json
 {
@@ -66,7 +66,7 @@ Configure `webhook_url` and Solti POSTs a JSON body on completion or failure (sp
 
 The request carries `X-Solti-Signature: sha256=<hex>` — HMAC over the raw body, keyed by the per-cron-session `webhook_secret`. Delivery retries 3 times (1 s / 10 s / 60 s backoff), then abandons.
 
-## REST surface (spec §9.3)
+## REST surface
 
 Under `/v1` with Bearer JWT or `sk_` key auth:
 

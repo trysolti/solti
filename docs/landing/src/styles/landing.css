@@ -1,5 +1,6 @@
-/* Landing page layout — scarcity §12.1 layout spine (single centered shell,
-   border-separated sections), built on the ported tokens/components. */
+/* Landing layout — single centered shell, hairline-separated sections with
+   a varied spacing rhythm (hero breathes, feature grid is denser, steps
+   tighter, footer quiet). Header is solid chrome: no blur, no glass. */
 
 .shell {
   width: 100%;
@@ -13,9 +14,7 @@
   position: sticky;
   top: 0;
   z-index: 20;
-  background: color-mix(in srgb, var(--page) 85%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: var(--page);
   border-bottom: 1px solid var(--line);
 }
 
@@ -29,20 +28,20 @@
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .brand:hover {
   text-decoration: none;
 }
 
+/* official mark: 169x236 geometric crescent-S, keeps its aspect at 13x18 */
 .brand-mark {
-  width: 18px;
+  display: block;
+  width: 13px;
   height: 18px;
-  border-radius: 6px;
-  background: var(--accent);
   flex: none;
 }
 
@@ -77,25 +76,25 @@
 
 /* ---------- hero ---------- */
 .hero {
-  padding: 84px 0 64px;
+  padding: 96px 0 72px;
   text-align: center;
 }
 
-.hero .chip {
-  margin-bottom: 18px;
-}
-
 .hero h1 {
-  font-size: clamp(28px, 5vw, 44px);
+  /* upright serif editorial display — the only serif on the page */
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: clamp(30px, 4.6vw, 46px);
   line-height: 1.15;
-  max-width: 820px;
+  letter-spacing: -0.015em;
+  max-width: 840px;
   margin: 0 auto;
 }
 
 .hero .tagline {
-  max-width: 720px;
+  max-width: 700px;
   margin: 18px auto 0;
-  font-size: 15px;
+  font-size: 16px;
   color: var(--text-2);
 }
 
@@ -103,7 +102,7 @@
   display: flex;
   justify-content: center;
   gap: 12px;
-  margin-top: 26px;
+  margin-top: 28px;
   flex-wrap: wrap;
 }
 
@@ -113,131 +112,73 @@
   text-decoration: none;
 }
 
-.hero-cta .btn:hover {
-  text-decoration: none;
+.hero-note {
+  margin-top: 20px;
 }
 
-/* ---------- terminal quickstart card ---------- */
+/* ---------- quickstart terminal ---------- */
 .terminal {
   max-width: 640px;
-  margin: 34px auto 0;
+  margin: 36px auto 0;
   text-align: left;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  box-shadow: var(--shadow-hover);
 }
 
-.terminal-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--page-deep);
-}
-
-.terminal-bar .light {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.terminal-title {
-  margin-left: 8px;
-}
-
-.terminal-body {
-  margin: 0;
-  padding: 16px 18px;
-  font-size: 13px;
-  line-height: 1.7;
-  overflow-x: auto;
-  color: var(--text-2);
-}
-
-.terminal-body .line {
-  white-space: pre;
-}
-
-.terminal-body .prompt {
-  color: var(--accent);
-  font-weight: 700;
-  user-select: none;
-}
-
-.terminal-body .cmd {
-  color: var(--ink);
-}
-
-.terminal-body .comment {
-  color: var(--text-3);
-}
-
-/* ---------- sections ---------- */
+/* ---------- sections (varied rhythm) ---------- */
 .section {
-  padding: 40px 0;
   border-top: 1px solid var(--line);
 }
 
+.section-features {
+  padding: 64px 0;
+}
+
+.section-how {
+  padding: 56px 0 72px;
+}
+
 .section-head h2 {
-  font-size: 24px;
+  font-size: 26px;
+  letter-spacing: -0.015em;
 }
 
 .section-head .lead {
   margin-top: 8px;
   color: var(--text-2);
-  font-size: 14px;
-  max-width: 640px;
+  font-size: 15px;
+  max-width: 620px;
 }
 
 /* ---------- feature grid ---------- */
 .feature-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 14px;
-  margin-top: 24px;
+  gap: 16px;
+  margin-top: 28px;
 }
 
 .feature-card h3 {
   font-size: 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .feature-card p {
   margin-top: 8px;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 /* ---------- how it works ---------- */
 .steps {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-  margin-top: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 16px;
+  margin-top: 28px;
 }
 
-.step {
-  position: relative;
-}
-
-.step .step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 700;
+.step .step-label {
+  display: block;
   margin-bottom: 10px;
+  color: var(--accent);
 }
 
 .step h3 {
@@ -247,14 +188,14 @@
 .step p {
   margin-top: 6px;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 /* ---------- footer ---------- */
 .site-footer {
   border-top: 1px solid var(--line);
-  padding: 28px 0 40px;
-  margin-top: 24px;
+  padding: 36px 0 48px;
 }
 
 .footer-row {
@@ -267,13 +208,14 @@
 .footer-brand {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 180px;
 }
 
 .footer-note {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .footer-links {
@@ -285,7 +227,7 @@
 
 .footer-links a {
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -300,7 +242,7 @@
   }
 
   .hero {
-    padding: 56px 0 48px;
+    padding: 64px 0 48px;
   }
 
   .footer-links {

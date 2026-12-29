@@ -16,12 +16,9 @@ export function Hero() {
   return (
     <section className="hero">
       <div className="shell">
-        <span className="chip neutral">
-          <span className="dot" style={{ background: "var(--cap-good)" }} /> spot VMs in your own cloud · GCP · AWS · Azure
-        </span>
         <h1>
           Kubernetes Jobs + CronJobs for agent sessions,{" "}
-          <em style={{ color: "var(--accent)", fontStyle: "normal" }}>without the cluster</em>
+          <em className="accent">without the cluster</em>
         </h1>
         <p className="tagline">
           Define a session template — prompt, model, container image, env, timeout — and Solti provisions a spot VM in your own
@@ -36,6 +33,7 @@ export function Hero() {
             GitHub
           </a>
         </div>
+        <p className="label mono hero-note">Spot VMs in your own cloud · GCP · AWS · Azure</p>
         <div className="terminal" id="quickstart">
           <div className="terminal-bar" aria-hidden="true">
             <span className="light" />

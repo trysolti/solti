@@ -13,7 +13,7 @@ export function Header() {
     <header className="site-header">
       <div className="shell header-row">
         <a className="brand" href="/" aria-label="solti home">
-          <span className="brand-mark" aria-hidden="true" />
+          <img className="brand-mark" src="/solti-mark.svg" alt="" width={13} height={18} />
           <span className="brand-name mono">solti</span>
         </a>
         <nav className="site-nav" aria-label="Main">

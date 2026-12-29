@@ -1,24 +1,86 @@
 /* Solti docs — custom styling on top of the classic theme. */
 
+/* Self-hosted brand fonts (no font CDNs). */
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
 :root {
-  --ifm-color-primary: #4f6df5;
-  --ifm-color-primary-dark: #3f5ce0;
-  --ifm-color-primary-darker: #3a55d3;
-  --ifm-color-primary-darkest: #3046ae;
-  --ifm-color-primary-light: #6b84f7;
-  --ifm-color-primary-lighter: #788ff8;
-  --ifm-color-primary-lightest: #97a9fa;
-  --ifm-code-font-size: 95%;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+  /* Solti brand — orange ramp (logo gradient #F7B23C -> #FF550E).
+     Light theme uses a darker step of the ramp so links/buttons keep
+     WCAG-safe contrast on white. */
+  --ifm-color-primary: #c2410c;
+  --ifm-color-primary-dark: #b03a0b;
+  --ifm-color-primary-darker: #a6370a;
+  --ifm-color-primary-darkest: #7c2d12;
+  --ifm-color-primary-light: #d9541c;
+  --ifm-color-primary-lighter: #ef6c2e;
+  --ifm-color-primary-lightest: #fb923c;
+  --ifm-font-family-base: "Inter Variable", "Inter", system-ui, -apple-system,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ifm-font-family-monospace: "JetBrains Mono Variable", "JetBrains Mono",
+    "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --ifm-code-font-size: 90%;
+  --docusaurus-highlighted-code-line-bg: rgba(194, 65, 12, 0.22);
 }
 
 [data-theme="dark"] {
-  --ifm-color-primary: #7d93f9;
-  --ifm-color-primary-dark: #6382f8;
-  --ifm-color-primary-darker: #5677f7;
-  --ifm-color-primary-darkest: #2e53f4;
-  --ifm-color-primary-light: #97a8fa;
-  --ifm-color-primary-lighter: #a4b3fb;
-  --ifm-color-primary-lightest: #c3cdfd;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
+  /* Dark theme leans into the brand orange on the near-black Solti surface. */
+  --ifm-color-primary: #f7b23c;
+  --ifm-color-primary-dark: #f0a42a;
+  --ifm-color-primary-darker: #e2951d;
+  --ifm-color-primary-darkest: #c07a12;
+  --ifm-color-primary-light: #f9c25e;
+  --ifm-color-primary-lighter: #fbd083;
+  --ifm-color-primary-lightest: #fde3b3;
+  --ifm-background-color: #0b0d12;
+  --ifm-background-surface-color: #12151d;
+  --ifm-font-color-base: #d5d9e2;
+  --docusaurus-highlighted-code-line-bg: rgba(247, 178, 60, 0.3);
+}
+
+/* The local search plugin reads its own theme attribute; keep its modal
+   on the dark Solti surface so it does not flash white in dark mode. */
+html[data-search-local-theme="dark"] {
+  --search-local-modal-background: #12151d;
+  --search-local-text-color: #d5d9e2;
+}
+
+/* Body copy: comfortable line height, no letter-spacing tricks. */
+body {
+  letter-spacing: 0;
+  line-height: 1.65;
+}
+
+/* Code-forward emphasis: keep code blocks slightly denser. */
+.theme-code-block {
+  font-size: 0.86rem;
+}
+
+/* Navbar: plain surface, brand-colored active link. No stripes, no glow. */
+.navbar {
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.navbar__link--active {
+  color: var(--ifm-color-primary);
+}
+
+.navbar__logo {
+  height: 1.75rem;
+}
+
+/* Footer: dark chrome stays neutral; brand accents only on links. */
+.footer--dark {
+  --ifm-footer-background-color: #12151d;
+  --ifm-footer-link-color: #d5d9e2;
+  --ifm-footer-title-color: #ffffff;
+}
+
+.footer--dark a.footer__link-item:hover {
+  color: var(--ifm-color-primary-light);
+}
+
+/* Admonitions: keep the left rule thin — no thick colored side-stripes. */
+.admonition {
+  border-left-width: 3px;
 }

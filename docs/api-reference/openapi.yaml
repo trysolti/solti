@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Solti Scheduler API
-  version: 4.0.0
+  version: 1.0.0
   description: |
     REST API for the Solti Scheduler: authentication, agent sessions, and
     cron agent sessions (scheduled recurring agent runs with concurrency
@@ -40,11 +40,9 @@ info:
        receives the same token pair as login. The pending login request
        expires after 10 minutes.
 
-    **Not documented here.** `POST /internal/*` endpoints (tunnel
-    dispatch, VM bootstrap/start/heartbeat/finish/logs/metrics) are the
-    worker plane, authenticated by one-time VM tokens rather than JWT or
-    API keys, and are excluded from this public spec. `GET /metrics` is a
-    Prometheus ops endpoint and is likewise excluded.
+    **Not documented here.** Worker-plane endpoints authenticated by
+    one-time VM tokens are not part of the public API. `GET /metrics` is
+    a Prometheus ops endpoint.
   license:
     name: Proprietary
 servers:
@@ -1092,7 +1090,7 @@ components:
       additionalProperties: false
     SessionTemplate:
       type: object
-      description: Request template describing the agent session (§6.2). `timeout_seconds` defaults to 3600 and must be within [60, 86400].
+      description: Request template describing the agent session. `timeout_seconds` defaults to 3600 and must be within [60, 86400].
       required: [prompt]
       properties:
         prompt:

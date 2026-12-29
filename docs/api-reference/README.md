@@ -1,12 +1,11 @@
-# Solti Scheduler API — Reference (v4)
+# Solti Scheduler API — Reference
 
-Single-page Redocly API reference for the **public** v4 Solti Scheduler API
-(auth, agent sessions, cron agent sessions). The spec is hand-authored from
-the Go handlers in `api/internal/server/` (source of truth: `server.go`,
-`sessions.go`, `cron.go`, `middleware.go` + `api/internal/auth/`).
+Single-page Redocly API reference for the **public** Solti Scheduler API
+(auth, agent sessions, cron agent sessions). The spec is hand-authored to
+match the API handlers in the Solti server source tree.
 
-Excluded by design: `/internal/*` (worker plane, VM-token auth) and
-`GET /metrics` (Prometheus ops endpoint).
+Worker-plane endpoints (authenticated by one-time VM tokens) and
+`GET /metrics` (Prometheus ops endpoint) are not part of the public API.
 
 ## Commands
 
@@ -16,12 +15,11 @@ pnpm lint   # redocly lint openapi.yaml  (zero errors; warnings tolerated)
 pnpm build  # -> api-reference-build/index.html (single-page reference)
 ```
 
-Build generates curl + python code samples, uses Inter with neutral brand
-colors (`#334155`) and disables Google Fonts / the download button.
+Build generates curl + python code samples, uses Inter with the Solti brand
+accent (`#d97706`), and disables Google Fonts / the download button.
 
-## Firebase Hosting
+## Hosting
 
 `firebase.json` (target `api-docs`, public dir `api-reference-build`) and
-`.firebaserc` map the `api-docs` target of project `solti-prod` to the
-`solti-api-docs` site. Deploy manually with `firebase deploy --only
-hosting:api-docs` — not automated here.
+`.firebaserc` map the `api-docs` target to the reference site. Deploy
+manually with `firebase deploy --only hosting:api-docs` — not automated here.

@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # Your first cron session
 
-A **cron agent session** pairs a timezone-aware cron expression with a session template. When the schedule is due, the scheduler spawns a linked agent session and auto-dispatches the prompt when the VM's tunnel connects — not at spawn (spec §9.1). Full semantics: [Cron agent sessions](../concepts/cron-agent-sessions).
+A **cron agent session** pairs a timezone-aware cron expression with a session template. When the schedule is due, the scheduler spawns a linked agent session and auto-dispatches the prompt when the VM's tunnel connects — not at spawn. Full semantics: [Cron agent sessions](../concepts/cron-agent-sessions).
 
 ## 1. Install the CLI and log in
 
@@ -35,7 +35,7 @@ solti cron add \
 
 All flags come straight from the CLI's `solti cron add` surface: `--schedule` is a 5-field cron expression interpreted in `--tz` (default `UTC`), `--timeout` bounds the session (60–86400 seconds, default 3600), `--policy` is `forbid` (default), `allow`, or `replace`, and `--workspace` is `ephemeral` (default) or `persistent`. Scope overrides `--org`/`--project` and `--json` output are available on every `solti cron` subcommand.
 
-The expression must parse in the given timezone; `replace` + `ephemeral` is rejected by the API (spec §9.3).
+The expression must parse in the given timezone; `replace` + `ephemeral` is rejected by the API.
 
 ## 3. Watch a run
 
@@ -47,7 +47,7 @@ solti cron runs weekday-digest
 solti cron show weekday-digest
 ```
 
-What the scheduler does for each due tick (spec §9.1):
+What the scheduler does for each due tick:
 
 1. Spawns an agent session labeled with the cron session and run ids.
 2. Waits for the VM's tunnel to connect, then dispatches the prompt.

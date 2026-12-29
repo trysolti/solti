@@ -6,15 +6,15 @@ sidebar_position: 2
 
 # Config file reference
 
-Loaded with `--config /etc/solti/config.yaml` (or `SOLTI_CONFIG` for `solti bake-image`). This page documents the **real** schema implemented in `internal/config/config.go`; unknown YAML keys are ignored, missing required keys fail at boot (spec §3.1).
+Loaded with `--config /etc/solti/config.yaml` (or `SOLTI_CONFIG` for `solti bake-image`). This page documents the **real** schema implemented in `internal/config/config.go`; unknown YAML keys are ignored, missing required keys fail at boot.
 
 ```yaml
 server:
   listen: ":8080"                  # listen address (default ":8080")
   db: ""                           # Postgres DSN — required (env SOLTI_DATABASE_URL)
-  public_url: ""                   # API base URL reachable FROM VMs (§7.2 SOLTI_API_URL)
+  public_url: ""                   # API base URL reachable FROM VMs
 
-deployment:                        # exactly one cloud (decision B-3)
+deployment:                        # exactly one cloud
   cloud: ""                        # gcp | aws | azure (fake = e2e/no-cloud only)
   region: ""                       # required when cloud is set
   project_id: ""                   # required when cloud is set (AWS account / Azure tenant id)
@@ -45,7 +45,7 @@ router:
 
 auth:
   password_login: true             # explicit false requires oidc.enabled
-  oidc:                            # optional external OIDC (decision B-2)
+  oidc:                            # optional external OIDC
     enabled: false
     issuer: ""
     client_id: ""
@@ -59,7 +59,7 @@ telemetry:
   prometheus: true
 
 gateway:
-  public_ws_url: ""                # public WSS URL for the §7.2 bundle (e.g. wss://gw.example.com/tunnel)
+  public_ws_url: ""                # public WSS URL for the bootstrap bundle (e.g. wss://gw.example.com/tunnel)
 
 redis:
   addr: ""                         # redis://host:6379 (empty = in-process fallbacks)
@@ -74,13 +74,13 @@ security:
 | --- | --- |
 | `server.db` | The Postgres DSN. Most deployments set it via `SOLTI_DATABASE_URL`; the compose/Helm stacks do. |
 | `server.public_url` | Baked into the VM user-data as `SOLTI_API_URL`; VMs must be able to reach it. |
-| `deployment.vm.spot` | Defaults to `true` — unset keeps the spec default (spec §3.1). |
+| `deployment.vm.spot` | Defaults to `true`. |
 | `deployment.vm.image` | Default `stock` in code (zero-bake Ubuntu 24.04); use `baked` with [solti bake-image](../deployment/worker-images) for faster cold starts. |
-| `storage.provider: builtin` | The bundled MinIO/RustFS exposed as s3compat — no `bucket` required (spec §3.3). |
-| `registry.provider: builtin` | The bundled `registry:2`; `registry.endpoint` points the API's `/v2/` pull proxy at it (e.g. `http://registry:5000`) (spec §3.4). |
-| `auth.oidc.*` | Secrets are referenced by env-var name, never inlined (spec §3.1). |
-| `gateway` / `redis` / `server.public_url` | Additive keys beyond the spec §3.1 schema, carried by the implementation; see comments in `internal/config/config.go`. |
-| `security.secrets_key_env` | Session `env` values are sealed at rest with AES-256-GCM using this key (spec §12). |
+| `storage.provider: builtin` | The bundled MinIO/RustFS exposed as s3compat — no `bucket` required. |
+| `registry.provider: builtin` | The bundled `registry:2`; `registry.endpoint` points the API's `/v2/` pull proxy at it (e.g. `http://registry:5000`). |
+| `auth.oidc.*` | Secrets are referenced by env-var name, never inlined. |
+| `gateway` / `redis` / `server.public_url` | Additive keys carried by the implementation; see comments in `internal/config/config.go`. |
+| `security.secrets_key_env` | Session `env` values are sealed at rest with AES-256-GCM using this key. |
 
 ## Boot fail-fast rules (`Config.Validate`)
 

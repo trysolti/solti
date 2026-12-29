@@ -7,7 +7,7 @@ slug: /concepts
 
 # Concepts
 
-The mechanics behind the scheduler, grounded in the v4 implementation:
+The mechanics behind the scheduler, grounded in the implementation:
 
 - [Session templates](/concepts/session-templates) — the declarative payload behind every session.
 - [VM lifecycle](/concepts/vm-lifecycle) — provision → one-time token bootstrap → session container → idle-kill → teardown.

@@ -26,17 +26,17 @@ func main() {
     if err != nil {
         panic(err)
     }
-    _ = client.WithToken("sk_...") // or a Bearer JWT (spec §4)
+    _ = client.WithToken("sk_...") // or a Bearer JWT
 }
 ```
 
 - `solti.New(baseURL)` builds a client (30 s default HTTP timeout).
 - `client.WithToken(token)` returns a copy authenticated with either a Bearer JWT or an `sk_` API key, sent as `Authorization: Bearer <token>`.
-- Endpoint coverage (agent sessions, cron sessions) lands with the SDK workstream; the client shell above is what exists today.
+- Endpoint coverage (agent sessions, cron sessions) is growing; the client shell above is what exists today.
 
 ## TypeScript
 
-**Pending.** `sdks/ts` is a skeleton — SDK generation lands with the packaging/SDK workstream once the REST contract stabilizes. Nothing is published from that directory yet.
+**Pending.** `sdks/ts` is a skeleton — SDK generation will follow once the REST contract stabilizes. Nothing is published from that directory yet.
 
 ## Python
 
@@ -44,4 +44,4 @@ func main() {
 
 ## Until SDKs land
 
-Call the REST API directly: every `/v1` route accepts `Authorization: Bearer sk_...` or a JWT — see the [API Reference](https://api.docs.solti.run) and the endpoint lists in [Cron agent sessions](../concepts/cron-agent-sessions#rest-surface-spec-93).
+Call the REST API directly: every `/v1` route accepts `Authorization: Bearer sk_...` or a JWT — see the [API Reference](https://api.docs.solti.run) and the endpoint lists in [Cron agent sessions](../concepts/cron-agent-sessions#rest-surface).

@@ -1,7 +1,7 @@
 import { useTheme } from "../lib/theme";
 
-/* Light/dark toggle — same behavior as @scarcity/web: flips data-theme on
-   the root and persists the override. */
+/* Light/dark toggle — flips data-theme on the root and persists the
+   override. */
 export function ThemeToggle() {
   const { theme, toggle } = useTheme();
   return (

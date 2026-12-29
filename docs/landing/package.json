@@ -3,7 +3,7 @@
   "private": true,
   "version": "4.0.0",
   "type": "module",
-  "description": "Marketing landing SPA for the open-source Solti Scheduler (docs.solti.run). Visual language ported from @scarcity/web design tokens (scarcity §12).",
+  "description": "Marketing landing SPA for the open-source Solti Scheduler (docs.solti.run). Solti brand: warm orange ramp (#F7B23C → #FF550E), Inter + JetBrains Mono + Source Serif 4 self-hosted via Fontsource.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -12,6 +12,9 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@fontsource-variable/source-serif-4": "^5.2.9",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -27,10 +30,5 @@
     "vite": "^6.0.7",
     "vitest": "^2.1.8"
   },
-  "packageManager": "pnpm@12.21.0",
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
-  }
+  "packageManager": "pnpm@12.21.0"
 }

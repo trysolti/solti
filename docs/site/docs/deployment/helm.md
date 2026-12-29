@@ -6,9 +6,9 @@ sidebar_position: 3
 
 # Helm reference
 
-Source: [`deploy/helm/solti`](https://github.com/solti-oss/solti/tree/main/deploy/helm/solti) (chart `solti`, `version: 0.1.0`, `appVersion: 0.1.0`). Install steps are in [Install with Helm](../getting-started/helm); values below mirror `values.yaml` (spec §10.2, decision B-4).
+Source: [`deploy/helm/solti`](https://github.com/solti-oss/solti/tree/main/deploy/helm/solti) (chart `solti`, `version: 0.1.0`, `appVersion: 0.1.0`). Install steps are in [Install with Helm](../getting-started/helm); values below mirror `values.yaml`.
 
-## Deployment block (§3.1)
+## Deployment block
 
 ```yaml
 deployment:
@@ -16,13 +16,13 @@ deployment:
   region: ""
   project_id: ""
   vm:
-    image: stock      # baked | stock (§7.4)
+    image: stock      # baked | stock
     image_family: solti-worker-1
     disk_gb: 50
     spot: true
 ```
 
-## Storage and registry (§3.3 / §3.4)
+## Storage and registry
 
 ```yaml
 storage:
@@ -46,7 +46,7 @@ registry:
 
 ```yaml
 router:
-  kind: fixed_region_spot   # fixed_region_spot | scarcity_intra_cloud (§3.5)
+  kind: fixed_region_spot   # fixed_region_spot | scarcity_intra_cloud
   scarcity:
     base_url: ""
     api_key_env: SCARCITY_API_KEY
@@ -59,12 +59,12 @@ security:
   secrets_key: ""           # ≥32 bytes; generated via randAlphaNum when empty
 
 server:
-  public_url: ""            # e.g. https://solti.example.com (§7.2 SOLTI_API_URL)
+  public_url: ""            # e.g. https://solti.example.com
 gateway:
-  public_ws_url: ""         # e.g. wss://solti.example.com/tunnel (§7.2 bundle)
+  public_ws_url: ""         # e.g. wss://solti.example.com/tunnel
 ```
 
-## Bootstrap (§5)
+## Bootstrap
 
 ```yaml
 bootstrap:
@@ -80,9 +80,9 @@ bootstrap:
   api_key_name: bootstrap-key
 ```
 
-`bootstrap.*` is mapped into a Secret; the generated `sk_` key (if any) lands in the `bootstrap-result` volume, never logged again (§5.2).
+`bootstrap.*` is mapped into a Secret; the generated `sk_` key (if any) lands in the `bootstrap-result` volume, never logged again.
 
-## Components and autoscaling (§10.2)
+## Components and autoscaling
 
 ```yaml
 components:
@@ -100,7 +100,7 @@ Scheduler tuning: `scheduler.tick: 5s`.
 
 ## Built-in stateful services and external switches
 
-Each built-in has an `external` block (the existingCloudServices mode, §10.1/§10.2):
+Each built-in has an `external` block (the existingCloudServices mode):
 
 | Values key | Built-in default | External switch |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ ingress:
 
 ## Cross-pod tunnel bridging
 
-Viewer/worker connections are sticky to any gateway pod; frames for session *S* are relayed via Redis Pub/Sub channel `gw:tunnel:{S}`, so any gateway pod can serve either side — this is what makes the HPA bounds safe (spec §10.2).
+Viewer/worker connections are sticky to any gateway pod; frames for session *S* are relayed via Redis Pub/Sub channel `gw:tunnel:{S}`, so any gateway pod can serve either side — this is what makes the HPA bounds safe.
 
 ## Related
 

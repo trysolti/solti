@@ -6,11 +6,11 @@ sidebar_position: 4
 
 # Worker images
 
-`deployment.vm.image` picks how the per-session worker VM is built (spec §7.4): **`baked`** (a Packer image built once into your own account) or **`stock`** (the zero-bake Ubuntu 24.04 fallback, the code default).
+`deployment.vm.image` picks how the per-session worker VM is built: **`baked`** (a Packer image built once into your own account) or **`stock`** (the zero-bake Ubuntu 24.04 fallback, the code default).
 
 ## Baked images
 
-`solti bake-image` (spec §7.4) runs the Packer templates from [`deploy/packer`](https://github.com/solti-oss/solti/tree/main/deploy/packer) — `gcp.pkr.hcl`, `aws.pkr.hcl`, `azure.pkr.hcl` — authenticated with the **host's attached IAM credentials** (no stored cloud keys):
+`solti bake-image` runs the Packer templates from [`deploy/packer`](https://github.com/solti-oss/solti/tree/main/deploy/packer) — `gcp.pkr.hcl`, `aws.pkr.hcl`, `azure.pkr.hcl` — authenticated with the **host's attached IAM credentials** (no stored cloud keys):
 
 ```bash
 solti bake-image \
@@ -23,12 +23,12 @@ solti bake-image \
 ```
 
 - Installs the pinned agent runtime, `soltivm-init`, and the container runtime into the image.
-- Produces image family `solti-worker-1` in **your** cloud account (the spec §7.4 naming is `solti-worker-<semver>`).
+- Produces image family `solti-worker-1` in **your** cloud account (the image family naming is `solti-worker-<semver>`).
 - `--pin` records the produced image ref locally in `~/.solti/image-pin.json`.
 - The output ref is printed on success (`image baked: <ref>`).
 
 :::note
-In the Compose stack the bundled `registry:2` is a read-only pull-through cache; baking images that push to a registry needs an [external registry](../concepts/storage-and-registry#registry-providers-spec-34) (`gar`/`ecr`/`acr`/`oci`).
+In the Compose stack the bundled `registry:2` is a read-only pull-through cache; baking images that push to a registry needs an [external registry](../concepts/storage-and-registry#registry-providers) (`gar`/`ecr`/`acr`/`oci`).
 :::
 
 Select the baked path in config:
@@ -42,7 +42,7 @@ deployment:
 
 ## Stock images
 
-`image: stock` boots plain **Ubuntu 24.04 LTS** references resolved per region (spec §7.4):
+`image: stock` boots plain **Ubuntu 24.04 LTS** references resolved per region:
 
 | Cloud | Reference |
 | --- | --- |

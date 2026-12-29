@@ -1,5 +1,7 @@
 # Standalone package root (no workspace members). pnpm 12 reads build-script
-# approvals from this file — esbuild needs its install script (vite + vitest).
+# approvals (allowBuilds) from this file — esbuild needs its install script
+# (vite + vitest). The legacy `pnpm.onlyBuiltDependencies` package.json field
+# is no longer read.
 packages: []
-onlyBuiltDependencies:
-  - esbuild
+allowBuilds:
+  esbuild: true

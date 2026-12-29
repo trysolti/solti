@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
-/* Theme contract mirrors @scarcity/web: `data-theme` on the document root,
-   persisted manual override, prefers-color-scheme default. index.html's
-   inline script applies the same key before first paint (no flash). */
+/* Theme contract: `data-theme` on the document root, persisted manual
+   override, prefers-color-scheme default. index.html's inline script
+   applies the same key before first paint (no flash). */
 
 export type Theme = "light" | "dark";
 

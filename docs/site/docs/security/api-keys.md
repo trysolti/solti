@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # API keys
 
-`sk_` API keys are machine identities for `/v1/*` (spec §4).
+`sk_` API keys are machine identities for `/v1/*`.
 
 ## Format and storage
 
@@ -27,8 +27,8 @@ Scoping is enforced per request: an `sk_` key must match the org (and the projec
 
 Three ways:
 
-1. The **first-boot bootstrap** can create one (`api_key:` block, or `SOLTI_BOOTSTRAP_API_KEY_NAME`): the plaintext key is logged **once** at startup and written to `/data/bootstrap-result.json` (mode 0600), never logged again (§5.2).
-2. The dashboard (org_admin) — privileged writes require the `org_admin` role (§4).
+1. The **first-boot bootstrap** can create one (`api_key:` block, or `SOLTI_BOOTSTRAP_API_KEY_NAME`): the plaintext key is logged **once** at startup and written to `/data/bootstrap-result.json` (mode 0600), never logged again.
+2. The dashboard (org_admin) — privileged writes require the `org_admin` role.
 3. The REST surface used by the dashboard.
 
 ## Revocation and rotation

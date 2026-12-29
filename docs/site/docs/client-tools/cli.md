@@ -33,7 +33,7 @@ solti login                # --api-url URL overrides the env var
 solti logout               # removes keychain entry + credential file
 ```
 
-The flow is PKCE (S256) against `solti-api` (spec §4):
+The flow is PKCE (S256) against `solti-api`:
 
 1. The CLI listens on `127.0.0.1:<random free port>` and opens your browser at the API's `/auth/cli/start` endpoint with a code challenge and state.
 2. **You approve the request in the dashboard** (the approval endpoint is `POST /v1/auth/cli/approve`, authenticated by your browser session); the API mints a single-use code.
@@ -44,7 +44,7 @@ Tokens persist in the **OS keychain** (0600 credential file fallback). The whole
 
 ## Cron agent sessions
 
-All cron subcommands accept `--org ID` / `--project ID` scope overrides (default: your first org/project) and `--json` for raw JSON output. They wrap the §9.3 REST surface.
+All cron subcommands accept `--org ID` / `--project ID` scope overrides (default: your first org/project) and `--json` for raw JSON output. They wrap the cron REST API.
 
 ```bash
 # Create a cron agent session
@@ -62,7 +62,7 @@ solti cron add \
 
 solti cron list                 # list the project's cron sessions
 solti cron show nightly-digest  # show one cron session
-solti cron trigger nightly-digest  # trigger a run now (§9.1 policies)
+solti cron trigger nightly-digest  # trigger a run now
 solti cron runs nightly-digest  # list runs
 solti cron pause nightly-digest # pause the schedule
 solti cron resume nightly-digest

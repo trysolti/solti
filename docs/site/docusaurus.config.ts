@@ -5,7 +5,7 @@ import type * as Preset from "@docusaurus/preset-classic";
 const config: Config = {
   title: "Solti Scheduler",
   tagline: "Self-hostable scheduler for AI agent sessions",
-  favicon: "img/favicon.ico",
+  favicon: "img/favicon.svg",
 
   url: "https://docs.solti.run",
   baseUrl: "/",
@@ -63,6 +63,10 @@ const config: Config = {
     },
     navbar: {
       title: "Solti Scheduler",
+      logo: {
+        alt: "Solti",
+        src: "img/solti-mark.svg",
+      },
       items: [
         {
           type: "docSidebar",
