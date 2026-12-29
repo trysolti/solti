@@ -16,6 +16,10 @@ type Payload struct {
 	APIURL     string // SOLTI_API_URL, e.g. https://api.internal.example
 	VMToken    string // SOLTI_VM_TOKEN (§7.2)
 	RegionHint string // informational; passed through to the bootstrap pull
+	// WorkerBinariesURL (§7.4 stock path): base URL serving soltivm-init
+	// and solti-harness; empty = no first-boot install (baked images or
+	// callbacks-only stock boots).
+	WorkerBinariesURL string
 }
 
 // Cloud shapes (spec §7.2: GCP startup-script, AWS cloud-init user-data,
@@ -64,7 +68,12 @@ func Build(cloud string, p Payload) ([]byte, string, error) {
 //
 // Everything is outbound-only; no inbound ports are opened anywhere.
 func bootScript(p Payload) string {
-	return fmt.Sprintf(bootScriptTemplate, p.APIURL, p.VMToken, p.RegionHint)
+	install := ""
+	if p.WorkerBinariesURL != "" {
+		install = fmt.Sprintf(workerInstallHook, p.WorkerBinariesURL)
+	}
+	return fmt.Sprintf(bootScriptTemplate, p.APIURL, p.VMToken, p.RegionHint) +
+		install + harnessExecHook
 }
 
 // harnessExecHook is appended to every boot script (W11, §7.5): when
@@ -74,6 +83,21 @@ func bootScript(p Payload) string {
 // chat.jsonl, workspace sync — and runs the session container as its
 // child. Without it the boot ends after the bare §7.3 start callback
 // (the pre-W11 behavior; the session then has no agent run loop).
+// workerInstallHook (§7.4 stock path) installs the worker binaries on
+// first boot when the harness is not already on the image. Rendered
+// ONLY when Payload.WorkerBinariesURL is set; keeps the stock promise
+// ("cloud-init installs the agent runtime on first boot") without
+// touching baked images (instant start, no download).
+const workerInstallHook = `
+# --- §7.4 stock first-boot install of the worker binaries ---
+if [ ! -x /usr/local/bin/solti-harness ]; then
+  echo "soltivm: installing worker binaries from %[1]s"
+  curl -fsSL "%[1]s/soltivm-init" -o /usr/local/bin/soltivm-init || true
+  curl -fsSL "%[1]s/solti-harness" -o /usr/local/bin/solti-harness || true
+  chmod 0755 /usr/local/bin/soltivm-init /usr/local/bin/solti-harness 2>/dev/null || true
+fi
+`
+
 const harnessExecHook = `
 # --- hand the worker plane to the agent harness (§7.5, W11) ---
 if [ -x /usr/local/bin/solti-harness ]; then
@@ -168,4 +192,4 @@ if [ -n "$CALLBACK_TOKEN" ]; then
     -H "Content-Type: application/json" \
     -d '{"viewers": 0}' >/dev/null || true
 fi
-` + harnessExecHook
+`

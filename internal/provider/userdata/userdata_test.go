@@ -99,3 +99,19 @@ func TestNoSecretMaterialBeyondPayload(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerInstallHook(t *testing.T) {
+	with := bootScript(Payload{APIURL: "https://api", VMToken: "tok", RegionHint: "r", WorkerBinariesURL: "https://bin.example"})
+	if !strings.Contains(with, "installing worker binaries from https://bin.example") ||
+		!strings.Contains(with, "https://bin.example/solti-harness") ||
+		!strings.Contains(with, "/usr/local/bin/solti-harness") {
+		t.Fatal("stock install hook missing when WorkerBinariesURL set")
+	}
+	without := bootScript(Payload{APIURL: "https://api", VMToken: "tok", RegionHint: "r"})
+	if strings.Contains(without, "installing worker binaries") {
+		t.Fatal("install hook must not render without WorkerBinariesURL")
+	}
+	if !strings.Contains(without, "solti-harness --bundle") {
+		t.Fatal("harness exec hook must always render")
+	}
+}

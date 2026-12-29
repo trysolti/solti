@@ -91,12 +91,13 @@ type Loop struct {
 	SizeCooldown      time.Duration
 
 	// Cloud/region/disk/image come from the §3.1 deployment config.
-	Cloud       string
-	Region      string
-	ProjectID   string
-	DiskGB      int
-	ImageMode   string // baked | stock
-	ImageFamily string
+	Cloud             string
+	Region            string
+	ProjectID         string
+	DiskGB            int
+	WorkerBinariesURL string // §7.4 stock first-boot install base URL
+	ImageMode         string // baked | stock
+	ImageFamily       string
 	// APIURL is the SOLTI_API_URL baked into the §7.2 user-data payload.
 	APIURL string
 
@@ -254,9 +255,10 @@ func (l *Loop) provisionSession(ctx context.Context, sess SessionRow) {
 		cloud = string(dec.Provider)
 	}
 	payload, shape, err := userdata.Build(cloud, userdata.Payload{
-		APIURL:     l.APIURL,
-		VMToken:    clearToken,
-		RegionHint: dec.Region,
+		APIURL:            l.APIURL,
+		VMToken:           clearToken,
+		RegionHint:        dec.Region,
+		WorkerBinariesURL: l.WorkerBinariesURL,
 	})
 	if err != nil {
 		l.failSession(ctx, sess, "user-data build failed: "+err.Error())

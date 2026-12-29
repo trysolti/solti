@@ -81,6 +81,11 @@ type VMConfig struct {
 	Image       string `yaml:"image"`        // baked | stock
 	ImageFamily string `yaml:"image_family"` // baked family name; stock ignores this
 	DiskGB      int    `yaml:"disk_gb"`
+	// WorkerBinariesURL is additive beyond §3.1 (§7.4 stock path): a
+	// base URL serving /soltivm-init and /solti-harness binaries that the
+	// stock boot script installs on first boot when the harness is not
+	// already present (empty = stock boots callbacks-only).
+	WorkerBinariesURL string `yaml:"worker_binaries_url"`
 	// Spot is *bool so unset keeps the §3.1 default (true).
 	Spot *bool `yaml:"spot"`
 	// SubnetID is additive beyond §3.1 (the spec's schema has no such
