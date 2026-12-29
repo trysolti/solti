@@ -80,8 +80,6 @@ source "googlecompute" "solti-worker" {
   # external-IP firewall hole, no public port 22 (§7.2 hygiene).
   use_iap        = true
   ssh_username   = "ubuntu"
-  # Spot build VM to keep bake cost at cents.
-  spot           = true
 }
 
 build {

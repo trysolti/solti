@@ -30,8 +30,13 @@ type Registry struct {
 	TokenSource oauth2.TokenSource
 }
 
-// NewRegistry builds the GAR provider with ambient ADC.
+// NewRegistry builds the GAR provider with ambient ADC. Project, region
+// and repository are validated up front: a missing region once reached
+// the VM as a mangled docker login host (live e2e finding).
 func NewRegistry(projectID, region, repository string) (*Registry, error) {
+	if projectID == "" || region == "" || repository == "" {
+		return nil, fmt.Errorf("gar: registry requires project, region and repository (got %q/%q/%q)", projectID, region, repository)
+	}
 	r := &Registry{ProjectID: projectID, Region: region, Repository: repository}
 	creds, err := google.FindDefaultCredentials(context.Background(), scopeCloudPlatform)
 	if err != nil {

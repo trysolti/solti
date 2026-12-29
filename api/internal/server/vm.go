@@ -311,17 +311,59 @@ func (s *Server) buildBundle(r *http.Request, sess vmSessionRow) (*BootstrapBund
 			bundle.ArtifactsPrefix = loc.Prefix + "/" + sess.ID + "/artifacts"
 		}
 	}
+	// §3.4 image resolution: the session payload's image is stored
+	// repo[:tag]-qualified by the user; the bundle must carry the
+	// fully-qualified ref (gar -> AR ref, builtin -> the API's own /v2/
+	// pull-through domain) so the VM-side docker pull never guesses a
+	// registry. Resolve failures keep the raw ref (pull-through of
+	// public images still works) — resolution is an upgrade, not a gate.
 	if s.Registry != nil {
 		var tpl struct {
 			Image string `json:"image"`
 		}
-		_ = json.Unmarshal(sess.Template, &tpl)
-		if creds, err := s.Registry.PullCredentials(ctx, tpl.Image); err == nil {
-			raw, _ := json.Marshal(creds)
-			bundle.RegistryCreds = raw
+		_ = json.Unmarshal(bundle.Session, &tpl)
+		if tpl.Image != "" {
+			image, tag := splitImageRef(tpl.Image)
+			if tag == "" {
+				tag = "latest"
+			}
+			if resolved, err := s.Registry.Resolve(ctx, "", image, tag); err == nil {
+				bundle.Session = rewriteTemplateImage(bundle.Session, resolved)
+			} else {
+				slog.WarnContext(ctx, "registry resolve failed; bundle carries raw image", "err", err)
+			}
+			if creds, err := s.Registry.PullCredentials(ctx, image); err == nil {
+				raw, _ := json.Marshal(creds)
+				bundle.RegistryCreds = raw
+			}
 		}
 	}
 	return bundle, nil
+}
+
+// splitImageRef splits repo[:tag] on the last colon that sits after the
+// last slash (ports and digests never qualify here; digests are
+// rejected downstream by the oci provider).
+func splitImageRef(ref string) (string, string) {
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i], ref[i+1:]
+	}
+	return ref, ""
+}
+
+// rewriteTemplateImage returns the session payload with its image field
+// replaced by the resolved ref (best-effort: parse failures return the
+// payload unchanged).
+func rewriteTemplateImage(payload []byte, resolved string) []byte {
+	var m map[string]any
+	if err := json.Unmarshal(payload, &m); err != nil {
+		return payload
+	}
+	m["image"] = resolved
+	if out, err := json.Marshal(m); err == nil {
+		return out
+	}
+	return payload
 }
 
 // brokerFailureReason renders a dispatch failure for the session error

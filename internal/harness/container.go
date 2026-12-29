@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // WorkspaceMount is the in-container mount point of the VM workspace dir.
@@ -62,6 +63,8 @@ type Container struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stderr io.ReadCloser
+	// stderrTail keeps the last stderr lines for failure reporting.
+	stderrTail *ringTail
 	// Test seams (nil in production): when set they replace cmd
 	// Wait/Kill so harness loops can run against a fake host process.
 	waitFn func() error
@@ -94,6 +97,7 @@ func StartContainer(ctx context.Context, cfg ContainerConfig, log *slog.Logger, 
 		return nil, fmt.Errorf("harness: docker run: %w", err)
 	}
 	c := &Container{name: cfg.Name, cmd: cmd, stdin: stdin, stderr: stderr}
+	c.stderrTail = &ringTail{lines: make([]string, 0, stderrTailLen)}
 
 	go func() {
 		sc := bufio.NewScanner(stdout)
@@ -106,13 +110,45 @@ func StartContainer(ctx context.Context, cfg ContainerConfig, log *slog.Logger, 
 		sc := bufio.NewScanner(c.stderr)
 		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 		for sc.Scan() {
-			// stderr is diagnostics, not transcript: surfaced via the
-			// §7.3 logs callback (batched by the caller) and harness logs.
-			log.Debug("container stderr", "line", sc.Text())
+			// stderr is diagnostics, not transcript: the tail is kept
+			// (ring buffer) so a failed docker run reports the real CLI
+			// error instead of a bare exit code (live e2e finding).
+			c.stderrTail.add(sc.Text())
 		}
 	}()
 	return c, nil
 }
+
+// stderrTailLen bounds the retained stderr diagnostic lines.
+const stderrTailLen = 20
+
+// ringTail is a fixed-size tail of the most recent lines.
+type ringTail struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (r *ringTail) add(line string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lines = append(r.lines, line)
+	if len(r.lines) > stderrTailLen {
+		r.lines = r.lines[len(r.lines)-stderrTailLen:]
+	}
+}
+
+// joined returns the retained lines (empty string when none).
+func (r *ringTail) joined() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.lines, "\n")
+}
+
+// StderrTail returns the retained stderr diagnostic lines (may be empty).
+func (c *Container) StderrTail() string { return c.stderrTail.joined() }
 
 // Stdin returns the container stdin writer (prompt + dispatch writes).
 func (c *Container) Stdin() io.Writer { return c.stdin }

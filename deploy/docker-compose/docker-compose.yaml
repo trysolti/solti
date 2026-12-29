@@ -41,8 +41,15 @@ services:
       # API's own /v2/ domain.
       SOLTI_REGISTRY_PROVIDER: ${SOLTI_REGISTRY_PROVIDER:-builtin}
       SOLTI_REGISTRY_ENDPOINT: ${SOLTI_REGISTRY_ENDPOINT:-http://registry:5000}
+      SOLTI_REGISTRY_REPOSITORY: ${SOLTI_REGISTRY_REPOSITORY:-}
       SOLTI_REGISTRY_USERNAME: ${SOLTI_REGISTRY_USERNAME:-solti-pull}
       SOLTI_REGISTRY_PASSWORD: ${SOLTI_REGISTRY_PASSWORD:-solti-registry-secret}
+      # The api needs the deployment identity too: §3.4 gar image
+      # resolution, §3.3 storage locations and §11 cost estimation all
+      # read region/project (compose gap found in the live VM e2e).
+      SOLTI_DEPLOYMENT_CLOUD: ${SOLTI_DEPLOYMENT_CLOUD:-fake}
+      SOLTI_DEPLOYMENT_REGION: ${SOLTI_DEPLOYMENT_REGION:-local-1}
+      SOLTI_DEPLOYMENT_PROJECT_ID: ${SOLTI_DEPLOYMENT_PROJECT_ID:-local}
       # §7.3: the WSS URL handed to VMs in the bootstrap bundle.
       SOLTI_GATEWAY_PUBLIC_WS_URL: ${SOLTI_GATEWAY_PUBLIC_WS_URL:-ws://localhost:8080/tunnel}
       # §5 declarative first-boot bootstrap (inline env form). Change the

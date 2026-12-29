@@ -417,7 +417,13 @@ func Run(ctx context.Context, opts Options) (string, error) {
 
 		switch {
 		case waitErr != nil:
-			exitState, exitErr = "failed", "container exit: "+waitErr.Error()
+			exitErr = "container exit: " + waitErr.Error()
+			if tail := strings.TrimSpace(container.StderrTail()); tail != "" {
+				// Real docker CLI diagnostics beat a bare exit code
+				// (live e2e finding: exit 125 with no visible cause).
+				exitErr += "; stderr tail: " + tail
+			}
+			exitState = "failed"
 		case ctx.Err() != nil:
 			container.Kill(context.Background())
 			exitState, exitErr = "failed", "session timeout"

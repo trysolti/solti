@@ -1,0 +1,14 @@
+{
+  "builds": [
+    {
+      "name": "solti-worker",
+      "builder_type": "googlecompute",
+      "build_time": 1798564192,
+      "files": null,
+      "artifact_id": "solti-worker-1-20060102150405",
+      "packer_run_uuid": "de989ef4-d2e3-4bff-8eaa-031bd4b0ba22",
+      "custom_data": null
+    }
+  ],
+  "last_run_uuid": "de989ef4-d2e3-4bff-8eaa-031bd4b0ba22"
+}

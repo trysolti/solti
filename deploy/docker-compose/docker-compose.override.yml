@@ -1,0 +1,15 @@
+# Local e2e only (untracked): expose builtin registry for push; mount GCP SA key for ADC.
+services:
+  registry:
+    ports:
+      - "127.0.0.1:5000:5000"
+  api:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/gcp.json
+    volumes:
+      - /tmp/solti-e2e-key.json:/secrets/gcp.json:ro
+  scheduler:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/gcp.json
+    volumes:
+      - /tmp/solti-e2e-key.json:/secrets/gcp.json:ro
