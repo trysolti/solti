@@ -57,14 +57,31 @@ Configure `webhook_url` and Solti POSTs a JSON body on completion or failure:
   "runId": "...",
   "agentSessionId": "...",
   "exitState": "completed",
+  "exitReason": "",
   "startedAt": "...",
   "finishedAt": "...",
   "durationS": 312,
-  "costEstimate": { "usd_per_hour": 0.042, "usd_total": 0.036, "source": "bundled" }
+  "costEstimate": { "usd_per_hour": 0.042, "usd_total": 0.036, "source": "bundled" },
+  "cost": { "vm_usd": 0.036, "tokens_usd": 0.011, "total_usd": 0.047, "tokens_provenance": "measured", "tokens_price_matched": true }
 }
 ```
 
 The request carries `X-Solti-Signature: sha256=<hex>` — HMAC over the raw body, keyed by the per-cron-session `webhook_secret`. Delivery retries 3 times (1 s / 10 s / 60 s backoff), then abandons.
+
+## Budget guardrails
+
+Every spend figure is an **estimate**; the currency is combined **VM + tokens** with a `{vm_usd, tokens_usd, total_usd}` breakdown. Token counts come from the session's [usage events](./cost-estimation#model-token-prices) and carry a `measured`/`estimated` provenance.
+
+| Field | Where | Behavior |
+| --- | --- | --- |
+| `budget_usd` (template) | per run, manual + cron | Checked at spawn (already-over runs are not provisioned) and **at turn boundaries only** — never mid-turn. Over budget → the run ends `failed` with exit reason `budget_exceeded`, then normal sync + teardown. |
+| `monthly_budget_usd` (cron) | calendar month | Month-to-date combined spend across the definition's runs; over cap → the tick is skipped without provisioning (`skip_reason: budget`, `skipped_count` increments, `cron_budget_exceeded` webhook event). |
+| `disable_after_failures` (cron) | N consecutive failures | At N failed runs in a row the definition is disabled (`disabled_reason: consecutive_failures`) and a `cron_disabled_failures` webhook event fires; re-enable via PATCH (`enabled: true` clears the reason). Any successful run resets the counter. |
+| `precheck_url` (cron) | zero-cost gate | A `GET` (10 s timeout) before spawn: **2xx + non-empty body = proceed**; anything else skips the tick without provisioning (`skip_reason: precheck`, `cron_precheck_blocked` webhook event). |
+
+Skipped ticks land `state: skipped` run rows with the `skip_reason` (`precheck` or `budget`) so the runs list shows why nothing spawned. Finished runs surface `exit_reason` — `budget_exceeded` for guardrail stops.
+
+Policy events (`cron_precheck_blocked`, `cron_budget_exceeded`, `cron_disabled_failures`) are delivered to `webhook_url` with the same HMAC signature and retry ladder as completion events.
 
 ## REST surface
 

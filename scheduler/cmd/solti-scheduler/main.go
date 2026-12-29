@@ -119,7 +119,7 @@ func run(cfg *config.Config, tick time.Duration, logger *slog.Logger) error {
 		Router:      routerIface,
 		Tokens:      vmtoken.NewStore(vmtoken.NewPGBackend(pool)),
 		Baker:       baker,
-		Cost:        cost.NewEstimator(cfg.Cost.PriceTable),
+		Cost:        cost.NewEstimatorFor(cfg.Cost.PriceTable, cfg.Cost.ModelPriceTable),
 		Metrics:     metricsSet,
 		Log:         logger,
 		Coord:       rdb.Coordination(logger),

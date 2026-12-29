@@ -21,7 +21,8 @@ A **session template** is the JSON payload that fully describes an agent session
   "args": [],
   "env": { "API_BASE": "https://example.internal" },
   "vm": { "family": "e2-standard-2", "gpu_type": "", "gpu_count": 0 },
-  "timeout_seconds": 3600
+  "timeout_seconds": 3600,
+  "budget_usd": 0.5
 }
 ```
 
@@ -36,6 +37,7 @@ A **session template** is the JSON payload that fully describes an agent session
 | `env` | no | Session environment. Values are **sealed at rest** with AES-256-GCM using `SOLTI_SECRETS_KEY`; session creation fails closed if the key is missing. |
 | `vm` | no | Optional VM shape hint: `family` (e.g. `e2-standard-2`), `gpu_type`, `gpu_count`. |
 | `timeout_seconds` | no | Hard bound on the session. Valid range **60–86400**, default **3600**. |
+| `budget_usd` | no | Per-run spend cap, **combined VM + tokens** (USD). Must be > 0 when set. Applies to manual and cron sessions — see [budget guardrails](./cron-agent-sessions#budget-guardrails). |
 
 ## Invocation and presets
 
@@ -45,6 +47,8 @@ The [agent harness](../deployment/worker-images) runs the session container as i
 
 - **Agent sessions**: the request body of `POST /v1/orgs/{orgId}/projects/{projectId}/agent-sessions`.
 - **Cron agent sessions**: the `template` field of a cron session — copied into every spawned run, labeled `cron_session_id` and `cron_run_id`.
+
+A `budget_usd` in the template applies to every session created from it: the scheduler refuses to provision a session that is already over the cap and stops runs **at the next turn boundary** (never mid-turn) when the estimated VM + token spend crosses it.
 
 Templates are stored as JSON on the `agent_sessions` row and echoed back in session responses; live state changes (VM info, cost estimate, dispatch/start/finish timestamps) are tracked alongside, not inside, the template.
 

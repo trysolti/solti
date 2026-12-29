@@ -35,50 +35,68 @@ const (
 
 // cronSessionJSON is the definition response shape. webhook_secret is
 // returned exactly once at creation (never again, never in lists).
+// The W12 guardrail fields (§9.2, §9.4) are absent when unset;
+// disabled_reason is set only when the scheduler auto-disabled the
+// definition.
 type cronSessionJSON struct {
-	ID                string          `json:"id"`
-	ProjectID         string          `json:"project_id"`
-	Name              string          `json:"name"`
-	ScheduleCron      string          `json:"schedule_cron"`
-	ScheduleTZ        string          `json:"schedule_tz"`
-	Template          json.RawMessage `json:"template"`
-	ConcurrencyPolicy string          `json:"concurrency_policy"`
-	WorkspaceMode     string          `json:"workspace_mode"`
-	WebhookURL        string          `json:"webhook_url,omitempty"`
-	Enabled           bool            `json:"enabled"`
-	NextRunAt         time.Time       `json:"next_run_at"`
-	LastRunAt         *time.Time      `json:"last_run_at,omitempty"`
-	SkippedCount      int             `json:"skipped_count"`
-	CreatedAt         time.Time       `json:"created_at"`
-	UpdatedAt         *time.Time      `json:"updated_at,omitempty"`
+	ID                   string          `json:"id"`
+	ProjectID            string          `json:"project_id"`
+	Name                 string          `json:"name"`
+	ScheduleCron         string          `json:"schedule_cron"`
+	ScheduleTZ           string          `json:"schedule_tz"`
+	Template             json.RawMessage `json:"template"`
+	ConcurrencyPolicy    string          `json:"concurrency_policy"`
+	WorkspaceMode        string          `json:"workspace_mode"`
+	WebhookURL           string          `json:"webhook_url,omitempty"`
+	MonthlyBudgetUSD     *float64        `json:"monthly_budget_usd,omitempty"`
+	DisableAfterFailures *int            `json:"disable_after_failures,omitempty"`
+	FailureStreak        int             `json:"failure_streak"`
+	PrecheckURL          string          `json:"precheck_url,omitempty"`
+	DisabledReason       string          `json:"disabled_reason,omitempty"`
+	Enabled              bool            `json:"enabled"`
+	NextRunAt            time.Time       `json:"next_run_at"`
+	LastRunAt            *time.Time      `json:"last_run_at,omitempty"`
+	SkippedCount         int             `json:"skipped_count"`
+	CreatedAt            time.Time       `json:"created_at"`
+	UpdatedAt            *time.Time      `json:"updated_at,omitempty"`
 }
 
 // cronCreateRequest mirrors §9.3: schedule + tz + session template +
-// policies + optional completion webhook.
+// policies + optional completion webhook + W12 guardrails (§9.4).
 type cronCreateRequest struct {
-	Name              string               `json:"name"`
-	ScheduleCron      string               `json:"schedule_cron"`
-	ScheduleTZ        string               `json:"schedule_tz"`
-	Template          agentSessionTemplate `json:"template"`
-	ConcurrencyPolicy string               `json:"concurrency_policy"`
-	WorkspaceMode     string               `json:"workspace_mode"`
-	WebhookURL        string               `json:"webhook_url"`
+	Name                 string               `json:"name"`
+	ScheduleCron         string               `json:"schedule_cron"`
+	ScheduleTZ           string               `json:"schedule_tz"`
+	Template             agentSessionTemplate `json:"template"`
+	ConcurrencyPolicy    string               `json:"concurrency_policy"`
+	WorkspaceMode        string               `json:"workspace_mode"`
+	WebhookURL           string               `json:"webhook_url"`
+	MonthlyBudgetUSD     *float64             `json:"monthly_budget_usd"`
+	DisableAfterFailures *int                 `json:"disable_after_failures"`
+	PrecheckURL          string               `json:"precheck_url"`
 }
 
 // cronUpdateRequest carries PATCH-able fields; nil = unchanged (§9.3:
-// template/schedule/policy/enabled/webhook).
+// template/schedule/policy/enabled/webhook + W12 guardrails). Re-enabling
+// (enabled=true) clears disabled_reason.
 type cronUpdateRequest struct {
-	ScheduleCron      *string               `json:"schedule_cron"`
-	ScheduleTZ        *string               `json:"schedule_tz"`
-	Template          *agentSessionTemplate `json:"template"`
-	ConcurrencyPolicy *string               `json:"concurrency_policy"`
-	WorkspaceMode     *string               `json:"workspace_mode"`
-	WebhookURL        *string               `json:"webhook_url"` // "" clears
-	Enabled           *bool                 `json:"enabled"`
+	ScheduleCron         *string               `json:"schedule_cron"`
+	ScheduleTZ           *string               `json:"schedule_tz"`
+	Template             *agentSessionTemplate `json:"template"`
+	ConcurrencyPolicy    *string               `json:"concurrency_policy"`
+	WorkspaceMode        *string               `json:"workspace_mode"`
+	WebhookURL           *string               `json:"webhook_url"` // "" clears
+	Enabled              *bool                 `json:"enabled"`
+	MonthlyBudgetUSD     *float64              `json:"monthly_budget_usd"`
+	DisableAfterFailures *int                  `json:"disable_after_failures"`
+	PrecheckURL          *string               `json:"precheck_url"` // "" clears
 }
 
 // cronRunJSON is the run row + the live linked-session state (the
-// authoritative probe, §9.2 "state mirrors agent_sessions.state").
+// authoritative probe, §9.2 "state mirrors agent_sessions.state") + the
+// W12 guardrail surfaces: skip_reason on skipped ticks and exit_reason
+// (the linked session's error, e.g. budget_exceeded, §9.4) on finished
+// runs.
 type cronRunJSON struct {
 	ID                string     `json:"id"`
 	CronSessionID     string     `json:"cron_session_id"`
@@ -86,6 +104,8 @@ type cronRunJSON struct {
 	Trigger           string     `json:"trigger"`
 	State             string     `json:"state"`
 	AgentSessionState string     `json:"agent_session_state,omitempty"`
+	SkipReason        string     `json:"skip_reason,omitempty"`
+	ExitReason        string     `json:"exit_reason,omitempty"`
 	StartedAt         *time.Time `json:"started_at,omitempty"`
 	FinishedAt        *time.Time `json:"finished_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
@@ -93,6 +113,8 @@ type cronRunJSON struct {
 
 const cronDefCols = `id, project_id, name, schedule_cron, schedule_tz, template,
 	concurrency_policy, workspace_mode, COALESCE(webhook_url, ''),
+	monthly_budget_usd, disable_after_failures, failure_streak,
+	COALESCE(precheck_url, ''), COALESCE(disabled_reason, ''),
 	enabled, next_run_at, last_run_at, skipped_count, created_at, updated_at`
 
 func scanCronJSON(row pgx.Row) (cronSessionJSON, error) {
@@ -100,6 +122,8 @@ func scanCronJSON(row pgx.Row) (cronSessionJSON, error) {
 	var updatedAt pgtype.Timestamptz
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Name, &c.ScheduleCron, &c.ScheduleTZ, &c.Template,
 		&c.ConcurrencyPolicy, &c.WorkspaceMode, &c.WebhookURL,
+		&c.MonthlyBudgetUSD, &c.DisableAfterFailures, &c.FailureStreak,
+		&c.PrecheckURL, &c.DisabledReason,
 		&c.Enabled, &c.NextRunAt, &c.LastRunAt, &c.SkippedCount, &c.CreatedAt, &updatedAt)
 	if err == nil && updatedAt.Valid {
 		t := updatedAt.Time
@@ -139,9 +163,42 @@ func validateCronWebhookURL(raw string) error {
 	if raw == "" {
 		return nil
 	}
+	_, err := parseHTTPSTextURL(raw)
+	if err != nil {
+		return errors.New("webhook_url must be an http(s) URL")
+	}
+	return nil
+}
+
+// validateCronPrecheckURL checks the optional §9.4 precheck gate URL.
+func validateCronPrecheckURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	_, err := parseHTTPSTextURL(raw)
+	if err != nil {
+		return errors.New("precheck_url must be an http(s) URL")
+	}
+	return nil
+}
+
+// parseHTTPSTextURL validates one http(s) URL string.
+func parseHTTPSTextURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("webhook_url must be an http(s) URL")
+		return nil, errors.New("not an http(s) URL")
+	}
+	return u, nil
+}
+
+// validateCronGuardrails applies the §9.3 W12 rules: monthly_budget_usd
+// > 0 when set; disable_after_failures >= 1 when set.
+func validateCronGuardrails(monthlyBudget *float64, disableAfter *int) error {
+	if monthlyBudget != nil && *monthlyBudget <= 0 {
+		return errors.New("monthly_budget_usd must be > 0 when set")
+	}
+	if disableAfter != nil && *disableAfter < 1 {
+		return errors.New("disable_after_failures must be >= 1 when set")
 	}
 	return nil
 }
@@ -196,8 +253,20 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
 		return
 	}
+	if err := validateCronPrecheckURL(req.PrecheckURL); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
+		return
+	}
+	if err := validateCronGuardrails(req.MonthlyBudgetUSD, req.DisableAfterFailures); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
+		return
+	}
 	if req.Template.Prompt == "" {
 		writeJSON(w, http.StatusBadRequest, errJSON("template.prompt is required"))
+		return
+	}
+	if msg := validateTemplateBudget(req.Template); msg != "" {
+		writeJSON(w, http.StatusBadRequest, errJSON(msg))
 		return
 	}
 	if req.Template.TimeoutSeconds == 0 {
@@ -235,11 +304,15 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 	err = s.pool.QueryRow(r.Context(), `
 		INSERT INTO cron_agent_sessions
 			(project_id, name, schedule_cron, schedule_tz, template,
-			 concurrency_policy, workspace_mode, webhook_url, webhook_secret, next_run_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, $10)
+			 concurrency_policy, workspace_mode, webhook_url, webhook_secret,
+			 monthly_budget_usd, disable_after_failures, precheck_url, next_run_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9,
+			$10, $11, NULLIF($12, ''), $13)
 		RETURNING id
 	`, projectID, req.Name, req.ScheduleCron, req.ScheduleTZ, stored,
-		req.ConcurrencyPolicy, req.WorkspaceMode, req.WebhookURL, secretSealed, sched.Next(time.Now())).Scan(&defID)
+		req.ConcurrencyPolicy, req.WorkspaceMode, req.WebhookURL, secretSealed,
+		req.MonthlyBudgetUSD, req.DisableAfterFailures, req.PrecheckURL,
+		sched.Next(time.Now())).Scan(&defID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -251,18 +324,21 @@ func (s *Server) handleCreateCronSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	out := cronSessionJSON{
-		ID:                defID,
-		ProjectID:         projectID,
-		Name:              req.Name,
-		ScheduleCron:      req.ScheduleCron,
-		ScheduleTZ:        req.ScheduleTZ,
-		Template:          stored,
-		ConcurrencyPolicy: req.ConcurrencyPolicy,
-		WorkspaceMode:     req.WorkspaceMode,
-		WebhookURL:        req.WebhookURL,
-		Enabled:           true,
-		NextRunAt:         sched.Next(time.Now()),
-		CreatedAt:         time.Now(),
+		ID:                   defID,
+		ProjectID:            projectID,
+		Name:                 req.Name,
+		ScheduleCron:         req.ScheduleCron,
+		ScheduleTZ:           req.ScheduleTZ,
+		Template:             stored,
+		ConcurrencyPolicy:    req.ConcurrencyPolicy,
+		WorkspaceMode:        req.WorkspaceMode,
+		WebhookURL:           req.WebhookURL,
+		MonthlyBudgetUSD:     req.MonthlyBudgetUSD,
+		DisableAfterFailures: req.DisableAfterFailures,
+		PrecheckURL:          req.PrecheckURL,
+		Enabled:              true,
+		NextRunAt:            sched.Next(time.Now()),
+		CreatedAt:            time.Now(),
 	}
 	// The secret is shown exactly once (§9.2 secret hygiene).
 	resp := map[string]any{}
@@ -408,8 +484,22 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	precheckURL := def.PrecheckURL
+	if req.PrecheckURL != nil {
+		precheckURL = *req.PrecheckURL
+		if err := validateCronPrecheckURL(precheckURL); err != nil {
+			writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
+			return
+		}
+	}
+	monthlyBudget := req.MonthlyBudgetUSD
+	disableAfter := req.DisableAfterFailures
+	if err := validateCronGuardrails(monthlyBudget, disableAfter); err != nil {
+		writeJSON(w, http.StatusBadRequest, errJSON(err.Error()))
+		return
+	}
 
-	// Template re-seal (also enforces the §9.3 timeout bounds).
+	// Template re-seal (also enforces the §9.3 timeout + budget bounds).
 	template := def.Template
 	if req.Template != nil {
 		tpl := *req.Template
@@ -418,6 +508,10 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 		}
 		if tpl.TimeoutSeconds < minSessionTimeout || tpl.TimeoutSeconds > maxSessionTimeout {
 			writeJSON(w, http.StatusBadRequest, errJSON("template.timeout_seconds must be within [60, 86400]"))
+			return
+		}
+		if msg := validateTemplateBudget(tpl); msg != "" {
+			writeJSON(w, http.StatusBadRequest, errJSON(msg))
 			return
 		}
 		if s.Sealer == nil {
@@ -466,10 +560,16 @@ func (s *Server) handlePatchCronSession(w http.ResponseWriter, r *http.Request) 
 			webhook_secret = COALESCE($9, CASE WHEN $8 = '' THEN NULL ELSE webhook_secret END),
 			next_run_at = CASE WHEN $10 THEN $11 ELSE next_run_at END,
 			enabled = COALESCE($12, enabled),
+			monthly_budget_usd = COALESCE($13, monthly_budget_usd),
+			disable_after_failures = COALESCE($14, disable_after_failures),
+			precheck_url = NULLIF($15, ''),
+			disabled_reason = CASE WHEN $16 THEN NULL ELSE disabled_reason END,
 			updated_at = now()
 		WHERE id = $1 AND project_id = $2
 	`, def.ID, projectID, scheduleCron, scheduleTZ, template,
-		policy, mode, webhookURL, newSecretSealed, scheduleChanged, nextRunAt, req.Enabled)
+		policy, mode, webhookURL, newSecretSealed, scheduleChanged, nextRunAt, req.Enabled,
+		monthlyBudget, disableAfter, precheckURL,
+		req.Enabled != nil && *req.Enabled)
 	if err != nil || tag.RowsAffected() == 0 {
 		slog.ErrorContext(r.Context(), "cron session patch failed", "err", err)
 		writeJSON(w, http.StatusInternalServerError, errJSON("cron session patch failed"))
@@ -755,12 +855,13 @@ func mustJSON(v any) json.RawMessage {
 // --- runs + transcript (§9.3) ---
 
 const cronRunCols = `r.id, r.cron_session_id, COALESCE(r.agent_session_id::text, ''), r.trigger, r.state,
-	COALESCE(s.state, ''), r.started_at, r.finished_at, r.created_at`
+	COALESCE(s.state, ''), COALESCE(r.skip_reason, ''), COALESCE(s.error, ''),
+	r.started_at, r.finished_at, r.created_at`
 
 func scanCronRun(row pgx.Row) (cronRunJSON, error) {
 	var run cronRunJSON
 	err := row.Scan(&run.ID, &run.CronSessionID, &run.AgentSessionID, &run.Trigger, &run.State,
-		&run.AgentSessionState, &run.StartedAt, &run.FinishedAt, &run.CreatedAt)
+		&run.AgentSessionState, &run.SkipReason, &run.ExitReason, &run.StartedAt, &run.FinishedAt, &run.CreatedAt)
 	return run, err
 }
 

@@ -21,8 +21,10 @@ import (
 
 // agentSessionTemplate mirrors the §6.2 template jsonb contract:
 // prompt, system_prompt, model_provider, model, image, entrypoint, args,
-// env, vm, timeout_seconds. entrypoint/args (W11, §6.3) are docker-style
-// overrides: users adapt the INVOCATION, not the image.
+// env, vm, timeout_seconds, budget_usd. entrypoint/args (W11, §6.3) are
+// docker-style overrides: users adapt the INVOCATION, not the image.
+// budget_usd (W12, §6.3/§9.4) is the per-run combined VM+token spend
+// cap, enforced at turn boundaries; applies to manual + cron runs.
 type agentSessionTemplate struct {
 	Prompt         string            `json:"prompt"`
 	SystemPrompt   string            `json:"system_prompt,omitempty"`
@@ -34,6 +36,7 @@ type agentSessionTemplate struct {
 	VM             *templateVM       `json:"vm,omitempty"`         // optional VM shape hint
 	Env            map[string]string `json:"env,omitempty"`        // sealed at rest (§12)
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	BudgetUSD      float64           `json:"budget_usd,omitempty"` // per-run VM+token cap (§9.4); 0 = unset
 }
 
 // templateVM is the optional VM shape hint inside the template.
@@ -131,6 +134,10 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if msg := validateInvocationOverride(tpl); msg != "" {
+		writeJSON(w, http.StatusBadRequest, errJSON(msg))
+		return
+	}
+	if msg := validateTemplateBudget(tpl); msg != "" {
 		writeJSON(w, http.StatusBadRequest, errJSON(msg))
 		return
 	}
@@ -364,8 +371,19 @@ func sealTemplate(ctx contextT, sealer *secretsbox.Sealer, tpl agentSessionTempl
 		"vm":              tpl.VM,
 		"env":             map[string]any{"sealed": true, "value": sealed},
 		"timeout_seconds": tpl.TimeoutSeconds,
+		"budget_usd":      tpl.BudgetUSD,
 	}
 	return json.Marshal(wire)
+}
+
+// validateTemplateBudget applies the §9.3 budget_usd rule: > 0 when set
+// (0 = unset). Returns an empty string when valid; otherwise the API
+// error message.
+func validateTemplateBudget(tpl agentSessionTemplate) string {
+	if tpl.BudgetUSD < 0 {
+		return "template.budget_usd must be > 0 when set"
+	}
+	return ""
 }
 
 // validateInvocationOverride checks the §6.3 entrypoint/args arrays:
@@ -424,6 +442,9 @@ func templateKeys(tpl agentSessionTemplate) []string {
 	}
 	if len(tpl.Env) > 0 {
 		keys = append(keys, "env(sealed)")
+	}
+	if tpl.BudgetUSD > 0 {
+		keys = append(keys, "budget_usd")
 	}
 	return keys
 }

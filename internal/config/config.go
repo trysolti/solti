@@ -133,9 +133,11 @@ type ScarcityConfig struct {
 }
 
 // CostConfig mirrors the cost: block (§3.1, §11): bundled static price
-// table or "url:<json-url>" override of estimated cloud-cost data.
+// table or "url:<json-url>" override of estimated cloud-cost data, plus
+// the model token-price table (W12, §11/§9.4).
 type CostConfig struct {
-	PriceTable string `yaml:"price_table"` // bundled | url:<json-url>
+	PriceTable      string `yaml:"price_table"`       // bundled | url:<json-url>
+	ModelPriceTable string `yaml:"model_price_table"` // bundled | url:<json-url>
 }
 
 // TelemetryConfig mirrors the telemetry: block (§3.1, §12).
@@ -212,6 +214,9 @@ func (c *Config) Defaults() {
 	}
 	if c.Cost.PriceTable == "" {
 		c.Cost.PriceTable = "bundled"
+	}
+	if c.Cost.ModelPriceTable == "" {
+		c.Cost.ModelPriceTable = "bundled"
 	}
 	if c.Security.SecretsKeyEnv == "" {
 		c.Security.SecretsKeyEnv = "SOLTI_SECRETS_KEY"
@@ -291,6 +296,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Cost.PriceTable != "bundled" && !strings.HasPrefix(c.Cost.PriceTable, "url:") {
 		return fmt.Errorf("config: cost.price_table must be bundled or url:<json-url>")
+	}
+	if c.Cost.ModelPriceTable != "bundled" && !strings.HasPrefix(c.Cost.ModelPriceTable, "url:") {
+		return fmt.Errorf("config: cost.model_price_table must be bundled or url:<json-url>")
 	}
 	return nil
 }
@@ -442,6 +450,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("SOLTI_COST_PRICE_TABLE"); v != "" {
 		c.Cost.PriceTable = v
+	}
+	if v := os.Getenv("SOLTI_COST_MODEL_PRICE_TABLE"); v != "" {
+		c.Cost.ModelPriceTable = v
 	}
 	if os.Getenv("SOLTI_TELEMETRY_PROMETHEUS") != "" {
 		c.Telemetry.Prometheus = truthy(os.Getenv("SOLTI_TELEMETRY_PROMETHEUS"))

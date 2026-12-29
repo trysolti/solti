@@ -227,6 +227,74 @@ func (m *memStore) ClearVM(_ context.Context, id string) error {
 	return nil
 }
 
+// --- W12 budget guardrails (§9.4) doubles ---
+
+// MonthToDateSpend filters runs by StartedAt (the double has no
+// created_at column; tests seed StartedAt for month windows).
+func (m *memStore) MonthToDateSpend(_ context.Context, cronSessionID string, from, to time.Time) ([]CronSpendRow, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cronInit()
+	out := []CronSpendRow{}
+	for _, id := range m.cronRunOrder {
+		r := m.cronRuns[id]
+		if r.CronSessionID != cronSessionID || r.AgentSessionID == "" || r.State == "skipped" {
+			continue
+		}
+		if r.StartedAt == nil || r.StartedAt.Before(from) || !r.StartedAt.Before(to) {
+			continue
+		}
+		s, ok := m.sessions[r.AgentSessionID]
+		if !ok {
+			continue
+		}
+		out = append(out, CronSpendRow{
+			SessionID:    s.ID,
+			StartedAt:    s.StartedAt,
+			FinishedAt:   s.FinishedAt,
+			CostEstimate: s.CostEstimate,
+			Usage:        s.Usage,
+			Template:     s.Template,
+		})
+	}
+	return out, nil
+}
+
+func (m *memStore) InsertSkippedCronRun(_ context.Context, cronSessionID, skipReason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cronInit()
+	now := time.Now()
+	id := "crun-skip-" + m.nextID()
+	m.cronRuns[id] = &CronRunRow{ID: id, CronSessionID: cronSessionID, Trigger: "scheduled", State: "skipped", StartedAt: &now, FinishedAt: &now}
+	m.cronRunOrder = append(m.cronRunOrder, id)
+	if m.skipReasons == nil {
+		m.skipReasons = map[string]string{}
+	}
+	m.skipReasons[id] = skipReason
+	return nil
+}
+
+func (m *memStore) RecordCronRunOutcome(_ context.Context, cronSessionID string, failed bool) (int, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cronInit()
+	d, ok := m.cronDefs[cronSessionID]
+	if !ok {
+		return 0, false, nil
+	}
+	if !failed {
+		d.FailureStreak = 0
+		return 0, false, nil
+	}
+	d.FailureStreak++
+	if d.DisableAfterFailures > 0 && d.FailureStreak >= d.DisableAfterFailures && d.Enabled {
+		d.Enabled = false
+		return d.FailureStreak, true, nil
+	}
+	return d.FailureStreak, false, nil
+}
+
 // --- §9 fixtures ---
 
 func newCronTestLoop(store *memStore, prov compute.ComputeProvider) *Loop {

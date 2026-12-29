@@ -94,9 +94,23 @@ type Loop struct {
 	Now  func() time.Time
 }
 
-// costEstimator is the §11 seam (internal/cost.Estimator satisfies it).
+// costEstimator is the §11 seam (internal/cost.Estimator satisfies it):
+// VM hourly estimates plus W12 token pricing for budget enforcement.
 type costEstimator interface {
 	EstimateFor(ctx context.Context, provider compute.ProviderName, family string, spot bool) (cost.Estimate, error)
+	CostForTokens(ctx context.Context, provider, model string, usage cost.TokenUsage) (cost.TokenCost, error)
+}
+
+// runCost is the §9.4 estimated cost breakdown — the currency of the
+// budget guardrails: VM elapsed time × estimate + token cost from the
+// model price table. Every figure is an ESTIMATE except the token
+// counts, whose provenance travels alongside.
+type runCost struct {
+	VMUSD            float64 `json:"vm_usd"`
+	TokensUSD        float64 `json:"tokens_usd"`
+	TotalUSD         float64 `json:"total_usd"`
+	TokensProvenance string  `json:"tokens_provenance,omitempty"` // measured | estimated | none (§7.5)
+	TokensMatched    bool    `json:"tokens_price_matched"`        // false = conservative fallback price
 }
 
 // Run executes the tick loop until ctx is canceled: provision →
@@ -331,13 +345,15 @@ func (l *Loop) SupervisePass(ctx context.Context) {
 			l.superviseProvisioning(ctx, sess)
 		}
 		// tearing_down → completed/canceled (idempotent teardown, §3.2).
+		// Budget-exceeded runs (§9.4: the row carries the budget_exceeded
+		// error marker) end FAILED instead.
 		tearing, err := l.Store.ByState(ctx, []string{StateTearingDown}, 100)
 		if err != nil {
 			l.Log.Error("list tearing_down sessions", "err", err)
 			return
 		}
 		for _, sess := range tearing {
-			l.completeTeardown(ctx, sess, StateCompleted)
+			l.completeTeardown(ctx, sess, terminalStateFor(sess))
 		}
 		// canceled-with-VM cleanup (VM teardown + §7.1 sync; completeTeardown
 		// clears the vm column after a confirmed teardown, bounding the scan).
@@ -350,7 +366,19 @@ func (l *Loop) SupervisePass(ctx context.Context) {
 			if parseVMRef(sess.VM).ProviderID == "" {
 				continue
 			}
-			l.completeTeardown(ctx, sess, StateCanceled)
+			l.completeTeardown(ctx, sess, terminalStateFor(sess))
+		}
+		// W12 (§9.4): budget guardrail at TURN BOUNDARIES. running/idle
+		// sessions are between turns (turn_running is deliberately
+		// excluded — never mid-turn); provisioning/booting sessions get
+		// the spawn-side check (§9.4 "checked at spawn").
+		guarded, err := l.Store.ByState(ctx, []string{StateRunning, StateIdle, StateProvisioning, StateBooting}, 200)
+		if err != nil {
+			l.Log.Error("list budget-guarded sessions", "err", err)
+			return
+		}
+		for _, sess := range guarded {
+			l.enforceRunBudget(ctx, sess)
 		}
 	})
 }
@@ -528,6 +556,127 @@ func (l *Loop) now() time.Time {
 		return l.Now()
 	}
 	return time.Now()
+}
+
+// enforceRunBudget stops one session whose estimated VM+token spend
+// already exceeds the template's budget_usd (§9.4). Boundary states
+// (running/idle) land tearing_down — the existing post-turn teardown
+// path completes them as failed with exitReason budget_exceeded;
+// pre-running states fail directly (nothing to tear down yet).
+func (l *Loop) enforceRunBudget(ctx context.Context, sess SessionRow) {
+	budget := templateBudgetUSD(sess.Template)
+	if budget <= 0 {
+		return
+	}
+	spend := l.estimateRunCost(ctx, sess, l.runElapsed(sess))
+	if spend.TotalUSD <= budget {
+		return
+	}
+	payload := map[string]any{
+		"budget_usd": budget,
+		"cost":       spend,
+		"usage":      json.RawMessage(orNullJSON(sess.Usage)),
+	}
+	switch sess.State {
+	case StateRunning, StateIdle:
+		ok, err := l.Store.Transition(ctx, sess.ID, []string{StateRunning, StateIdle}, StateTearingDown, ReasonBudgetExceeded)
+		if err == nil && ok {
+			l.Store.AppendEvent(ctx, sess.ID, ReasonBudgetExceeded, payload)
+			l.Metrics.BudgetStops.Inc()
+			l.Metrics.SessionTransitions.WithLabelValues(sess.State, StateTearingDown).Inc()
+			l.Log.Warn("budget exceeded at turn boundary; tearing down", "session", sess.ID, "budget_usd", budget, "spend_usd", spend.TotalUSD)
+		}
+	default:
+		// provisioning/booting: refuse before the VM does work (§9.4
+		// "checked at spawn").
+		l.failSession(ctx, sess, ReasonBudgetExceeded)
+		l.Store.AppendEvent(ctx, sess.ID, ReasonBudgetExceeded, payload)
+		l.Metrics.BudgetStops.Inc()
+	}
+}
+
+// templateBudgetUSD reads the §6.3 budget_usd from a stored template.
+func templateBudgetUSD(template json.RawMessage) float64 {
+	var tpl struct {
+		BudgetUSD float64 `json:"budget_usd"`
+	}
+	_ = json.Unmarshal(template, &tpl)
+	return tpl.BudgetUSD
+}
+
+// templateModel reads the §6.3 model_provider/model pair used for
+// token pricing.
+func templateModel(template json.RawMessage) (provider, model string) {
+	var tpl struct {
+		ModelProvider string `json:"model_provider"`
+		Model         string `json:"model"`
+	}
+	_ = json.Unmarshal(template, &tpl)
+	return tpl.ModelProvider, tpl.Model
+}
+
+// runElapsed is the billed VM time so far (started_at → now; the
+// dispatched_at fallback covers sessions stuck pre-start).
+func (l *Loop) runElapsed(sess SessionRow) time.Duration {
+	start := sess.StartedAt
+	if start == nil {
+		start = sess.DispatchedAt
+	}
+	if start == nil {
+		return 0
+	}
+	d := l.now().Sub(*start)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// estimateRunCost computes the §9.4 {vm_usd, tokens_usd, total_usd}
+// estimate: VM elapsed × the §11 hourly estimate + CostForTokens over
+// the reported §7.5 usage. Estimation honesty: provenance + the
+// price-table match flag travel with the number.
+func (l *Loop) estimateRunCost(ctx context.Context, sess SessionRow, elapsed time.Duration) runCost {
+	var est struct {
+		USDPerHour float64 `json:"usd_per_hour"`
+	}
+	_ = json.Unmarshal(sess.CostEstimate, &est)
+	out := runCost{VMUSD: est.USDPerHour * elapsed.Hours(), TokensProvenance: "none"}
+	var usage sessionUsage
+	if l.Cost != nil && len(sess.Usage) > 0 && json.Unmarshal(sess.Usage, &usage) == nil && usage.TotalTokens > 0 {
+		provider, model := templateModel(sess.Template)
+		tc, err := l.Cost.CostForTokens(ctx, provider, model, cost.TokenUsage{
+			Input:      usage.Input,
+			Output:     usage.Output,
+			CacheRead:  usage.CacheRead,
+			CacheWrite: usage.CacheWrite,
+		})
+		if err == nil {
+			out.TokensUSD = tc.Total
+			out.TokensMatched = tc.Matched
+		}
+		out.TokensProvenance = usage.Provenance
+	}
+	out.TotalUSD = out.VMUSD + out.TokensUSD
+	return out
+}
+
+// terminalStateFor maps a tearing_down (or canceled-with-VM) session to
+// its terminal state: failed when the row carries a failure marker
+// (W12 §9.4 budget_exceeded), completed otherwise.
+func terminalStateFor(sess SessionRow) string {
+	if sess.Error != nil && *sess.Error == ReasonBudgetExceeded {
+		return StateFailed
+	}
+	return StateCompleted
+}
+
+// orNullJSON renders empty json as the JSON null literal.
+func orNullJSON(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return "null"
+	}
+	return string(raw)
 }
 
 // sessionSize derives the VMSize from the template hint (default

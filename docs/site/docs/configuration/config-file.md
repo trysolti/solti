@@ -54,6 +54,7 @@ auth:
 
 cost:
   price_table: bundled             # bundled | url:<json-url>
+  model_price_table: bundled       # bundled | url:<json-url> — LLM token prices (per 1M tokens)
 
 telemetry:
   prometheus: true
@@ -95,6 +96,7 @@ The control plane refuses to start when:
 - an external `storage.provider` lacks `storage.bucket`, or an external `registry.provider` lacks `registry.repository`;
 - `router.kind: scarcity_intra_cloud` lacks `router.scarcity.base_url` or `router.scarcity.api_key_env`;
 - `cost.price_table` is neither `bundled` nor `url:<json-url>`.
+- `cost.model_price_table` is neither `bundled` nor `url:<json-url>`.
 
 `deployment.cloud` may be left unset — boot succeeds, but any provider-dependent operation refuses to run without it (compose defaults it to `fake` so the smoke stack boots).
 

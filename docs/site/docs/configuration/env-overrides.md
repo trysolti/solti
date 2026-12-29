@@ -63,6 +63,7 @@ These are the names read by `Config.applyEnvOverrides()` in `internal/config/con
 | `SOLTI_ROUTER_SCARCITY_BASE_URL` | `router.scarcity.base_url` |
 | `SOLTI_ROUTER_SCARCITY_API_KEY_ENV` | `router.scarcity.api_key_env` |
 | `SOLTI_COST_PRICE_TABLE` | `cost.price_table` |
+| `SOLTI_COST_MODEL_PRICE_TABLE` | `cost.model_price_table` |
 | `SOLTI_TELEMETRY_PROMETHEUS` | `telemetry.prometheus` |
 | `SOLTI_GATEWAY_PUBLIC_WS_URL` | `gateway.public_ws_url` |
 | `SOLTI_REDIS_ADDR` | `redis.addr` |

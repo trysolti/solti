@@ -37,6 +37,100 @@ const (
 // transcriptFileName is the local chat.jsonl name inside the workspace.
 const transcriptFileName = "chat.jsonl"
 
+// UsageReport is the cumulative §7.5 usage snapshot the harness posts
+// via the §7.3 metrics channel on each turn boundary (W12 §9.4: budget
+// enforcement consumes it AT turn boundaries — never mid-turn).
+type UsageReport struct {
+	Kind           string `json:"kind"` // "usage"
+	Input          int64  `json:"input"`
+	Output         int64  `json:"output"`
+	CacheRead      int64  `json:"cache_read"`
+	CacheWrite     int64  `json:"cache_write"`
+	TotalTokens    int64  `json:"total_tokens"`
+	Provenance     string `json:"provenance"` // measured | estimated (§7.5, mandatory)
+	TurnsCompleted int    `json:"turns_completed"`
+}
+
+// usageReporter accumulates per-message §7.5 usage events into the
+// cumulative snapshot and reports it on turn boundaries. Provenance is
+// "measured" only when EVERY counted usage event was measured; any
+// estimate degrades the whole snapshot to "estimated" (honesty rule,
+// §7.5/§9.4).
+type usageReporter struct {
+	mu      sync.Mutex
+	cb      *Callbacks
+	log     *slog.Logger
+	report  UsageReport
+	counted bool // at least one usage event counted
+}
+
+func newUsageReporter(cb *Callbacks, log *slog.Logger) *usageReporter {
+	return &usageReporter{cb: cb, log: log}
+}
+
+// observe folds parser events into the cumulative snapshot (usage from
+// message events; turn_end bumps the completed-turn counter).
+func (u *usageReporter) observe(events []AgentEvent) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, ev := range events {
+		if ev.Usage != nil {
+			u.report.Input += ev.Usage.Input
+			u.report.Output += ev.Usage.Output
+			u.report.CacheRead += ev.Usage.CacheRead
+			u.report.CacheWrite += ev.Usage.CacheWrite
+			if ev.Usage.TotalTokens == 0 {
+				u.report.TotalTokens += ev.Usage.Input + ev.Usage.Output + ev.Usage.CacheRead + ev.Usage.CacheWrite
+			} else {
+				u.report.TotalTokens += ev.Usage.TotalTokens
+			}
+			if ev.Usage.Provenance != ProvenanceMeasured {
+				u.report.Provenance = ProvenanceEstimated
+			} else if !u.counted {
+				u.report.Provenance = ProvenanceMeasured
+			}
+			u.counted = true
+		}
+		if ev.Kind == "turn_end" {
+			u.report.TurnsCompleted++
+		}
+	}
+}
+
+// snapshot returns the current cumulative report (zero-usage runs are
+// reported with estimated provenance — a turn boundary with no usage
+// data still bounds spend at zero measured tokens).
+func (u *usageReporter) snapshot() UsageReport {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := u.report
+	out.Kind = "usage"
+	if out.Provenance == "" {
+		out.Provenance = ProvenanceEstimated
+	}
+	return out
+}
+
+// reportBoundary posts the cumulative snapshot in the background (a
+// slow API must never stall stdout processing; turn boundaries are
+// rare and single-flight is enough).
+func (u *usageReporter) reportBoundary(ctx context.Context) {
+	snap := u.snapshot()
+	go func() {
+		if err := u.cb.Metrics(context.WithoutCancel(ctx), snap); err != nil {
+			u.log.Debug("usage boundary report failed", "err", err)
+		}
+	}()
+}
+
+// reportFinal posts the cumulative snapshot synchronously (best-effort)
+// as the run's last turn boundary, before the finish callback.
+func (u *usageReporter) reportFinal(ctx context.Context) {
+	if err := u.cb.Metrics(ctx, u.snapshot()); err != nil {
+		u.log.Debug("usage final report failed", "err", err)
+	}
+}
+
 // Options configures one harness run.
 type Options struct {
 	BundlePath string // default /run/solti/bootstrap-bundle.json
@@ -183,11 +277,19 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	// Parse stdout → transcript + relay raw lines to live viewers.
 	var pendingMu sync.Mutex // guards parser event handling + uploads
 	parser := NewParser(preset, prompt)
+	// W12 (§7.5/§9.4): cumulative usage reported on turn boundaries.
+	usage := newUsageReporter(cb, log)
 	type flusher func(events []AgentEvent)
 	flush := func(events []AgentEvent) {
 		pendingMu.Lock()
 		defer pendingMu.Unlock()
 		applyEvents(ctx, tr, arts, log, events)
+		usage.observe(events)
+		for _, ev := range events {
+			if ev.Kind == "turn_end" {
+				usage.reportBoundary(ctx)
+			}
+		}
 	}
 	onLine := func(line string) {
 		tunnelSend(tunnel, line)
@@ -228,6 +330,7 @@ func Run(ctx context.Context, opts Options) (string, error) {
 		wg.Wait()
 		logs.Flush()
 		flush(parser.Finalize())
+		usage.reportFinal(ctx)
 
 		switch {
 		case waitErr != nil:
@@ -291,7 +394,9 @@ func applyEvents(ctx context.Context, tr *Transcript, arts *Artifacts, log *slog
 			}
 		case "turn_end":
 			// Turn boundary: heartbeat mirrors turn_running=false on its
-			// next tick; W12 budget enforcement hooks in here.
+			// next tick; the W12 usageReporter posts the cumulative §7.5
+			// usage snapshot here (the scheduler enforces budget_usd at
+			// these boundaries only — never mid-turn, §9.4).
 		}
 	}
 }

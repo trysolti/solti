@@ -428,6 +428,10 @@ func (s *Server) handleVMLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleVMMetrics snapshots VM-level metrics into the transcript (§7.3).
+// W12 (§7.5/§9.4): usage-kind payloads ({kind: "usage", ...} — cumulative
+// token usage + provenance + turns completed, reported by the harness on
+// each turn boundary) are ALSO persisted onto agent_sessions.usage for
+// the scheduler's turn-boundary budget enforcement.
 func (s *Server) handleVMMetrics(w http.ResponseWriter, r *http.Request) {
 	sessionID, ok := s.callbackAuth(r)
 	if !ok {
@@ -439,6 +443,17 @@ func (s *Server) handleVMMetrics(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Payload) == 0 {
 		writeJSON(w, http.StatusBadRequest, errJSON("payload is required"))
 		return
+	}
+	var usage struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(body.Payload, &usage); err == nil && usage.Kind == "usage" {
+		if _, err := s.pool.Exec(r.Context(),
+			`UPDATE agent_sessions SET usage = $2 WHERE id = $1`, sessionID, body.Payload); err != nil {
+			s.Metrics.VMCallbacks.WithLabelValues("metrics", "rejected").Inc()
+			writeJSON(w, http.StatusInternalServerError, errJSON("usage persist failed"))
+			return
+		}
 	}
 	s.appendEvent(r.Context(), sessionID, "vm_metrics", body.Payload)
 	s.Metrics.VMCallbacks.WithLabelValues("metrics", "ok").Inc()

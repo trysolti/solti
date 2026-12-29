@@ -104,6 +104,16 @@ export function CronPage() {
 					onError={(m) => setError(m)}
 				/>
 			)}
+			{sessions?.some((c) => c.disabled_reason) && (
+				<div className="notice cron-disabled-banner" role="status">
+					{"Auto-disabled by the budget guardrails ("}
+					{sessions
+						.filter((c) => c.disabled_reason)
+						.map((c) => `${c.name}: ${c.disabled_reason}`)
+						.join(", ")}
+					{") — re-enable with Resume."}
+				</div>
+			)}
 			{sessions === null && !error && <div className="loading">Loading…</div>}
 			{sessions !== null && sessions.length === 0 && (
 				<p>No cron sessions yet — create one to run agents on a schedule.</p>
@@ -118,6 +128,8 @@ export function CronPage() {
 							<th>Enabled</th>
 							<th>Next run</th>
 							<th>Skipped</th>
+							<th>Fail streak</th>
+							<th>Monthly cap</th>
 							<th>Actions</th>
 						</tr>
 					</thead>
@@ -149,6 +161,7 @@ export function CronPage() {
 									<th>Trigger</th>
 									<th>State</th>
 									<th>Live state</th>
+									<th>Skip / exit reason</th>
 									<th>Started</th>
 									<th>Finished</th>
 									<th>Transcript</th>
@@ -161,6 +174,7 @@ export function CronPage() {
 										<td>{r.trigger}</td>
 										<td>{r.state}</td>
 										<td>{r.agent_session_state ?? "—"}</td>
+								<td>{r.skip_reason ?? r.exit_reason ?? ""}</td>
 										<td>{fmtTime(r.started_at)}</td>
 										<td>{fmtTime(r.finished_at)}</td>
 										<td>
@@ -212,6 +226,8 @@ function CronRow({
 			<td>{session.enabled ? "yes" : "no"}</td>
 			<td>{fmtTime(session.next_run_at)}</td>
 			<td>{session.skipped_count}</td>
+			<td>{session.failure_streak ?? 0}</td>
+			<td>{session.monthly_budget_usd != null ? `$${session.monthly_budget_usd}/mo` : "—"}</td>
 			<td>
 				<button
 					onClick={() =>
@@ -269,6 +285,10 @@ function CreateCronForm({
 	const [policy, setPolicy] = useState("forbid");
 	const [workspace, setWorkspace] = useState("ephemeral");
 	const [webhook, setWebhook] = useState("");
+	const [budget, setBudget] = useState("");
+	const [monthlyBudget, setMonthlyBudget] = useState("");
+	const [disableAfter, setDisableAfter] = useState("");
+	const [precheck, setPrecheck] = useState("");
 	const [busy, setBusy] = useState(false);
 
 	async function submit(e: React.FormEvent) {
@@ -286,10 +306,14 @@ function CreateCronForm({
 				concurrency_policy: policy,
 				workspace_mode: workspace,
 				webhook_url: webhook || undefined,
+				monthly_budget_usd: monthlyBudget ? Number(monthlyBudget) : undefined,
+				disable_after_failures: disableAfter ? Number(disableAfter) : undefined,
+				precheck_url: precheck || undefined,
 				template: {
 					prompt,
 					image: image || undefined,
 					timeout_seconds: 3600,
+					budget_usd: budget ? Number(budget) : undefined,
 				},
 			});
 			setName("");
@@ -297,6 +321,10 @@ function CreateCronForm({
 			setPrompt("");
 			setImage("");
 			setWebhook("");
+			setBudget("");
+			setMonthlyBudget("");
+			setDisableAfter("");
+			setPrecheck("");
 			await onDone(created);
 		} catch (err) {
 			onError(err instanceof Error ? err.message : String(err));
@@ -340,6 +368,18 @@ function CreateCronForm({
 			</label>
 			<label>
 				Webhook URL <input value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="optional" />
+			</label>
+			<label>
+				Per-run budget USD <input aria-label="Per-run budget USD" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="optional, e.g. 0.5" />
+			</label>
+			<label>
+				Monthly budget USD <input aria-label="Monthly budget USD" value={monthlyBudget} onChange={(e) => setMonthlyBudget(e.target.value)} placeholder="optional, e.g. 25" />
+			</label>
+			<label>
+				Disable after N failures <input aria-label="Disable after N failures" value={disableAfter} onChange={(e) => setDisableAfter(e.target.value)} placeholder="optional, e.g. 3" />
+			</label>
+			<label>
+				Precheck URL <input value={precheck} onChange={(e) => setPrecheck(e.target.value)} placeholder="optional http(s) gate" />
 			</label>
 			<button type="submit" disabled={busy}>
 				{busy ? "Creating…" : "Create"}

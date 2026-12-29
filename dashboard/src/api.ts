@@ -73,6 +73,12 @@ export interface CronSession {
 	concurrency_policy: string;
 	workspace_mode: string;
 	webhook_url?: string;
+	// W12 budget guardrails (§9.4).
+	monthly_budget_usd?: number;
+	disable_after_failures?: number;
+	failure_streak?: number;
+	precheck_url?: string;
+	disabled_reason?: string;
 	enabled: boolean;
 	next_run_at: string;
 	last_run_at?: string;
@@ -87,6 +93,8 @@ export interface CronRun {
 	trigger: string;
 	state: string;
 	agent_session_state?: string;
+	skip_reason?: string;
+	exit_reason?: string;
 	started_at?: string;
 	finished_at?: string;
 	created_at: string;
@@ -131,10 +139,13 @@ export function createCronSession(
 		name: string;
 		schedule_cron: string;
 		schedule_tz?: string;
-		template: { prompt: string; image?: string; env?: Record<string, string>; timeout_seconds?: number };
+		template: { prompt: string; image?: string; env?: Record<string, string>; timeout_seconds?: number; budget_usd?: number };
 		concurrency_policy?: string;
 		workspace_mode?: string;
 		webhook_url?: string;
+		monthly_budget_usd?: number;
+		disable_after_failures?: number;
+		precheck_url?: string;
 	},
 ): Promise<CronSession & { webhook_secret?: string }> {
 	return apiCall(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions`, {
@@ -148,7 +159,7 @@ export function patchCronSession(
 	orgId: string,
 	projectId: string,
 	cronId: string,
-	body: { enabled?: boolean },
+	body: { enabled?: boolean; monthly_budget_usd?: number; disable_after_failures?: number; precheck_url?: string },
 ): Promise<CronSession> {
 	return apiCall(`/v1/orgs/${orgId}/projects/${projectId}/cron-agent-sessions/${cronId}`, {
 		method: "PATCH",

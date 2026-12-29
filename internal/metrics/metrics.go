@@ -31,10 +31,11 @@ type Set struct {
 	// HTTP requests served by the API.
 	HTTPRequests *prometheus.CounterVec
 	// Cron agent sessions (§9): spawns by trigger/result, forbid skips,
-	// completion webhooks by result.
+	// completion webhooks by result, W12 budget-guardrail stops (§9.4).
 	CronSpawns   *prometheus.CounterVec
 	CronSkips    prometheus.Counter
 	CronWebhooks *prometheus.CounterVec
+	BudgetStops  prometheus.Counter
 	// Session-gateway tunnel surface (§7.3, §10.2): live rooms,
 	// viewer/worker connections (tunnel-count metric for the HPA),
 	// relayed frames, and the Redis bridge traffic.
@@ -108,6 +109,10 @@ func New() *Set {
 		Name: "solti_cron_webhooks_total",
 		Help: "Cron completion webhook deliveries by result (§9.1: ok|abandoned|error|skipped|firing).",
 	}, []string{"result"})
+	s.BudgetStops = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "solti_budget_stops_total",
+		Help: "Sessions stopped by the budget guardrail at a turn boundary (§9.4, W12).",
+	})
 	s.GatewayRooms = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "solti_gateway_sessions",
 		Help: "Live tunnel rooms (sessions with at least one participant, §7.3).",

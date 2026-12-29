@@ -70,6 +70,14 @@ func (c *Callbacks) Heartbeat(ctx context.Context, viewers int, turnRunning bool
 	return c.post(ctx, "/internal/vm/heartbeat", map[string]any{"viewers": viewers, "turn_running": turnRunning})
 }
 
+// Metrics posts one §7.3 metrics payload to /internal/vm/metrics. W12
+// (§9.4): the run loop posts the cumulative §7.5 usage snapshot on each
+// turn boundary — the API persists it onto agent_sessions.usage for the
+// scheduler's turn-boundary budget enforcement.
+func (c *Callbacks) Metrics(ctx context.Context, payload any) error {
+	return c.post(ctx, "/internal/vm/metrics", map[string]any{"payload": payload})
+}
+
 // Logs fires POST /internal/vm/logs (batched stderr/harness lines).
 func (c *Callbacks) Logs(ctx context.Context, lines []string) error {
 	if len(lines) == 0 {

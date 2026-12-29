@@ -44,12 +44,15 @@ const (
 
 // SessionRow is the scheduler's projection of agent_sessions.
 type SessionRow struct {
-	ID             string
-	ProjectID      string
-	State          string
-	Template       json.RawMessage
-	VM             json.RawMessage
-	CostEstimate   json.RawMessage
+	ID           string
+	ProjectID    string
+	State        string
+	Template     json.RawMessage
+	VM           json.RawMessage
+	CostEstimate json.RawMessage
+	// Usage is the cumulative §7.5 usage snapshot the harness reports on
+	// turn boundaries (W12 §9.4 budget enforcement input); nil = none.
+	Usage          json.RawMessage
 	Error          *string
 	DispatchedAt   *time.Time
 	StartedAt      *time.Time
@@ -58,6 +61,23 @@ type SessionRow struct {
 	TimeoutSeconds int
 	CreatedAt      time.Time
 }
+
+// sessionUsage is the scheduler's projection of agent_sessions.usage
+// (the §7.5 usage snapshot posted by the harness on turn boundaries).
+type sessionUsage struct {
+	Input          int64  `json:"input"`
+	Output         int64  `json:"output"`
+	CacheRead      int64  `json:"cache_read"`
+	CacheWrite     int64  `json:"cache_write"`
+	TotalTokens    int64  `json:"total_tokens"`
+	Provenance     string `json:"provenance"` // measured | estimated (§7.5, mandatory)
+	TurnsCompleted int    `json:"turns_completed"`
+}
+
+// ReasonBudgetExceeded is the §9.4 exitReason stored on the session row
+// (and surfaced as exitReason in webhooks / exit_reason in the runs API)
+// when a run is stopped for exceeding budget_usd.
+const ReasonBudgetExceeded = "budget_exceeded"
 
 // VMRefJSON is the shape stored in agent_sessions.vm (§6.2): VMRef +
 // size + spot + region/zone + PlacementDecision metadata.
@@ -88,10 +108,15 @@ type CronDefRow struct {
 	// WebhookSecret is the SEALED per-definition secret (§12 sealing;
 	// unsealed only at fire time). Empty = no webhook configured.
 	WebhookSecret []byte
-	Enabled       bool
-	NextRunAt     time.Time
-	LastRunAt     *time.Time
-	SkippedCount  int
+	// W12 guardrails (§9.2, §9.4): zero values = unset.
+	MonthlyBudgetUSD     float64 // calendar-month cap, combined VM+tokens
+	DisableAfterFailures int     // consecutive-failure auto-disable (0 = off)
+	FailureStreak        int
+	PrecheckURL          string // zero-cost GET gate before spawn
+	Enabled              bool
+	NextRunAt            time.Time
+	LastRunAt            *time.Time
+	SkippedCount         int
 }
 
 // CronRunRow is the projection of cron_agent_session_runs.
@@ -112,6 +137,18 @@ type CronRunContext struct {
 	WebhookConfigured bool
 	WebhookURL        string
 	WebhookSecret     []byte // sealed form, §12
+}
+
+// CronSpendRow is one cron run's month-to-date cost inputs (§9.4
+// monthly cap): the linked session's estimated VM cost jsonb, reported
+// usage, and template (for model pricing).
+type CronSpendRow struct {
+	SessionID    string
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	CostEstimate json.RawMessage
+	Usage        json.RawMessage
+	Template     json.RawMessage
 }
 
 // VolumeRow is the projection of workspace_volumes bound to a session.
@@ -171,6 +208,24 @@ type Store interface {
 	// stays in the teardown_complete event payload). Terminal sessions
 	// stop rescanning and the reaper no longer maps the (gone) VM.
 	ClearVM(ctx context.Context, id string) error
+
+	// --- W12 budget guardrails (§9.4) ---
+
+	// MonthToDateSpend returns one row per cron run created in [from, to)
+	// with the cost inputs the loop prices in Go (estimated VM totals
+	// from cost_estimate + the reported usage + the template for model
+	// lookup). Skipped-tick run rows carry no session and are excluded.
+	MonthToDateSpend(ctx context.Context, cronSessionID string, from, to time.Time) ([]CronSpendRow, error)
+	// InsertSkippedCronRun records a tick skipped BEFORE spawn (§9.4
+	// precheck gate / monthly cap): a run row with state='skipped' and
+	// the skip_reason, so the runs API surfaces why nothing spawned.
+	InsertSkippedCronRun(ctx context.Context, cronSessionID, skipReason string) error
+	// RecordCronRunOutcome maintains failure_streak (§9.2): reset on
+	// success, incremented on failure; when the streak reaches the
+	// definition's disable_after_failures the definition is auto-disabled
+	// (enabled=false + disabled_reason='consecutive_failures'). Returns
+	// the new streak and whether THIS call flipped the disable.
+	RecordCronRunOutcome(ctx context.Context, cronSessionID string, failed bool) (streak int, disabled bool, err error)
 
 	// --- cron agent sessions (§9) ---
 
@@ -237,7 +292,7 @@ func (s *PGStore) ClaimScheduled(ctx context.Context, limit int) ([]SessionRow, 
 			LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id, project_id, state, template, vm, cost_estimate, error,
+		RETURNING id, project_id, state, template, vm, cost_estimate, usage, error,
 		          dispatched_at, started_at, finished_at, idle_since,
 		          COALESCE((template->>'timeout_seconds')::int, 3600), created_at
 	`, limit)
@@ -266,7 +321,7 @@ func (s *PGStore) ReleaseClaim(ctx context.Context, id string) (bool, error) {
 // ByState implements Store.
 func (s *PGStore) ByState(ctx context.Context, states []string, limit int) ([]SessionRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, project_id, state, template, vm, cost_estimate, error,
+		SELECT id, project_id, state, template, vm, cost_estimate, usage, error,
 		       dispatched_at, started_at, finished_at, idle_since,
 		       COALESCE((template->>'timeout_seconds')::int, 3600), created_at
 		FROM agent_sessions
@@ -285,7 +340,7 @@ func scanRows(rows pgx.Rows) ([]SessionRow, error) {
 	out := []SessionRow{}
 	for rows.Next() {
 		var r SessionRow
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.State, &r.Template, &r.VM, &r.CostEstimate, &r.Error,
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.State, &r.Template, &r.VM, &r.CostEstimate, &r.Usage, &r.Error,
 			&r.DispatchedAt, &r.StartedAt, &r.FinishedAt, &r.IdleSince, &r.TimeoutSeconds, &r.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -298,7 +353,7 @@ func scanRows(rows pgx.Rows) ([]SessionRow, error) {
 func (s *PGStore) Get(ctx context.Context, id string) (SessionRow, error) {
 	var r SessionRow
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, project_id, state, template, vm, cost_estimate, error,
+		SELECT id, project_id, state, template, vm, cost_estimate, usage, error,
 		       dispatched_at, started_at, finished_at, idle_since,
 		       COALESCE((template->>'timeout_seconds')::int, 3600), created_at
 		FROM agent_sessions WHERE id = $1
@@ -367,7 +422,7 @@ func (s *PGStore) SessionsByVMIDs(ctx context.Context, providerIDs []string) (ma
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, project_id, state, template, vm, cost_estimate, error,
+		SELECT id, project_id, state, template, vm, cost_estimate, usage, error,
 		       dispatched_at, started_at, finished_at, idle_since,
 		       COALESCE((template->>'timeout_seconds')::int, 3600), created_at
 		FROM agent_sessions
@@ -379,7 +434,7 @@ func (s *PGStore) SessionsByVMIDs(ctx context.Context, providerIDs []string) (ma
 	defer rows.Close()
 	for rows.Next() {
 		var r SessionRow
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.State, &r.Template, &r.VM, &r.CostEstimate, &r.Error,
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.State, &r.Template, &r.VM, &r.CostEstimate, &r.Usage, &r.Error,
 			&r.DispatchedAt, &r.StartedAt, &r.FinishedAt, &r.IdleSince, &r.TimeoutSeconds, &r.CreatedAt); err != nil {
 			return nil, err
 		}
@@ -439,12 +494,16 @@ func (s *PGStore) ClearVM(ctx context.Context, id string) error {
 // projection (order matches scanCronDef).
 const cronDefCols = `id, project_id, name, schedule_cron, schedule_tz, template,
 	concurrency_policy, workspace_mode, COALESCE(webhook_url, ''),
-	COALESCE(webhook_secret, ''::bytea), enabled, next_run_at, last_run_at, skipped_count`
+	COALESCE(webhook_secret, ''::bytea),
+	COALESCE(monthly_budget_usd, 0), COALESCE(disable_after_failures, 0),
+	failure_streak, COALESCE(precheck_url, ''),
+	enabled, next_run_at, last_run_at, skipped_count`
 
 func scanCronDef(row pgx.Row) (CronDefRow, error) {
 	var d CronDefRow
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.ScheduleCron, &d.ScheduleTZ, &d.Template,
 		&d.ConcurrencyPolicy, &d.WorkspaceMode, &d.WebhookURL, &d.WebhookSecret,
+		&d.MonthlyBudgetUSD, &d.DisableAfterFailures, &d.FailureStreak, &d.PrecheckURL,
 		&d.Enabled, &d.NextRunAt, &d.LastRunAt, &d.SkippedCount)
 	return d, err
 }
@@ -704,4 +763,81 @@ func (s *PGStore) EnsurePersistentVolumeID(ctx context.Context, def CronDefRow, 
 		return "", err
 	}
 	return id, nil
+}
+
+// --- W12 budget guardrails (§9.4) ---
+
+// MonthToDateSpend implements Store: one row per cron run created in
+// [from, to) with its cost inputs (skipped-tick rows carry no session).
+func (s *PGStore) MonthToDateSpend(ctx context.Context, cronSessionID string, from, to time.Time) ([]CronSpendRow, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.id, s.started_at, s.finished_at,
+		       COALESCE(s.cost_estimate, 'null'::jsonb),
+		       COALESCE(s.usage, 'null'::jsonb), s.template
+		FROM cron_agent_session_runs r
+		JOIN agent_sessions s ON s.id = r.agent_session_id
+		WHERE r.cron_session_id = $1
+		  AND r.created_at >= $2 AND r.created_at < $3
+		ORDER BY r.created_at, r.id
+	`, cronSessionID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CronSpendRow{}
+	for rows.Next() {
+		var r CronSpendRow
+		if err := rows.Scan(&r.SessionID, &r.StartedAt, &r.FinishedAt,
+			&r.CostEstimate, &r.Usage, &r.Template); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// InsertSkippedCronRun implements Store: a run row with state='skipped'
+// carries the §9.4 skip_reason for the runs API.
+func (s *PGStore) InsertSkippedCronRun(ctx context.Context, cronSessionID, skipReason string) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO cron_agent_session_runs (cron_session_id, trigger, state, skip_reason, started_at, finished_at)
+		VALUES ($1, 'scheduled', 'skipped', $2, now(), now())
+	`, cronSessionID, skipReason)
+	return err
+}
+
+// RecordCronRunOutcome implements Store: failure_streak reset/increment
+// plus the disable_after_failures auto-disable (CAS on enabled so a
+// disable fires exactly once — §9.4).
+func (s *PGStore) RecordCronRunOutcome(ctx context.Context, cronSessionID string, failed bool) (int, bool, error) {
+	if !failed {
+		var streak int
+		err := s.pool.QueryRow(ctx, `
+			UPDATE cron_agent_sessions SET failure_streak = 0, updated_at = now()
+			WHERE id = $1 RETURNING failure_streak
+		`, cronSessionID).Scan(&streak)
+		return streak, false, err
+	}
+	var streak, disableAfter int
+	var enabled bool
+	err := s.pool.QueryRow(ctx, `
+		UPDATE cron_agent_sessions SET failure_streak = failure_streak + 1, updated_at = now()
+		WHERE id = $1
+		RETURNING failure_streak, COALESCE(disable_after_failures, 0), enabled
+	`, cronSessionID).Scan(&streak, &disableAfter, &enabled)
+	if err != nil {
+		return 0, false, err
+	}
+	if disableAfter < 1 || streak < disableAfter || !enabled {
+		return streak, false, nil
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE cron_agent_sessions
+		SET enabled = false, disabled_reason = 'consecutive_failures', updated_at = now()
+		WHERE id = $1 AND enabled
+	`, cronSessionID)
+	if err != nil {
+		return streak, false, err
+	}
+	return streak, tag.RowsAffected() > 0, nil
 }

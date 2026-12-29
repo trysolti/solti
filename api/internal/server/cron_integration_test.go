@@ -338,6 +338,111 @@ func TestIntegrationCronTriggerPolicyAndRuns(t *testing.T) {
 	})
 }
 
+// W12 budget guardrails (§9.2/§9.3/§9.4): the three cron keys + the
+// template budget_usd round-trip, validation bounds, PATCH semantics
+// (re-enable clears disabled_reason), and the runs surface exposing
+// skip_reason/exit_reason.
+func TestIntegrationCronBudgetGuardrails(t *testing.T) {
+	f := newCronFixture(t)
+
+	resp, out := postJSON(t, f.url(""), map[string]any{
+		"name":                   "budgeted",
+		"schedule_cron":          "0 9 * * *",
+		"monthly_budget_usd":     25.5,
+		"disable_after_failures": 3,
+		"precheck_url":           "https://ops.example.test/ready",
+		"template":               map[string]any{"prompt": "p", "budget_usd": 0.75},
+	}, f.auth())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d (%v)", resp.StatusCode, out)
+	}
+	defID := out["id"].(string)
+	if out["monthly_budget_usd"] != 25.5 || out["disable_after_failures"] != float64(3) || out["precheck_url"] != "https://ops.example.test/ready" {
+		t.Fatalf("create response missing guardrail fields: %v", out)
+	}
+
+	// GET returns them + failure_streak (0 initially).
+	_, got := sendJSON(t, "GET", f.url("/"+defID), nil, f.auth())
+	if got["monthly_budget_usd"] != 25.5 || got["failure_streak"] != float64(0) {
+		t.Fatalf("GET fields = %v", got)
+	}
+	// The stored template carries budget_usd for the scheduler.
+	var budget float64
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT (template->>'budget_usd')::float8 FROM cron_agent_sessions WHERE id = $1`, defID).Scan(&budget); err != nil || budget != 0.75 {
+		t.Fatalf("stored template budget_usd = %v err = %v", budget, err)
+	}
+
+	// Validation bounds (§9.3).
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"monthly_budget_usd 0", map[string]any{"name": "gb1", "schedule_cron": "* * * * *", "monthly_budget_usd": 0, "template": map[string]any{"prompt": "p"}}},
+		{"monthly_budget_usd negative", map[string]any{"name": "gb2", "schedule_cron": "* * * * *", "monthly_budget_usd": -1, "template": map[string]any{"prompt": "p"}}},
+		{"disable_after_failures 0", map[string]any{"name": "gb3", "schedule_cron": "* * * * *", "disable_after_failures": 0, "template": map[string]any{"prompt": "p"}}},
+		{"bad precheck_url", map[string]any{"name": "gb4", "schedule_cron": "* * * * *", "precheck_url": "ftp://x", "template": map[string]any{"prompt": "p"}}},
+		{"negative template budget", map[string]any{"name": "gb5", "schedule_cron": "* * * * *", "template": map[string]any{"prompt": "p", "budget_usd": -0.5}}},
+	} {
+		if r, _ := postJSON(t, f.url(""), tc.body, f.auth()); r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", tc.name, r.StatusCode)
+		}
+	}
+
+	// PATCH updates the keys; the simulated auto-disable state is
+	// cleared by re-enabling (§9.4: re-enable via PATCH).
+	_, patched := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{
+		"monthly_budget_usd": 40.0,
+		"precheck_url":       "",
+		"enabled":            true,
+	}, f.auth())
+	if patched["monthly_budget_usd"] != 40.0 || patched["precheck_url"] != "" {
+		t.Fatalf("patched = %v", patched)
+	}
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE cron_agent_sessions SET enabled = false, disabled_reason = 'consecutive_failures' WHERE id = $1`, defID); err != nil {
+		t.Fatalf("seed disable: %v", err)
+	}
+	_, reenabled := sendJSON(t, "PATCH", f.url("/"+defID), map[string]any{"enabled": true}, f.auth())
+	if reenabled["enabled"] != true || reenabled["disabled_reason"] != "" {
+		t.Fatalf("re-enable must clear disabled_reason: %v", reenabled)
+	}
+
+	// The runs surface exposes skip_reason and exit_reason (§9.4).
+	_, trig := postJSON(t, f.url("/"+defID+"/trigger"), map[string]any{}, f.auth())
+	if trig["run_id"] == nil {
+		t.Fatalf("trigger failed: %v", trig)
+	}
+	_, sessionID := trig["agent_session_id"].(string)
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE agent_sessions SET state = 'tearing_down', error = 'budget_exceeded' WHERE id = $1`, sessionID); err != nil {
+		t.Fatalf("seed exit: %v", err)
+	}
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE cron_agent_session_runs SET state = 'tearing_down' WHERE id = $1`, trig["run_id"]); err != nil {
+		t.Fatalf("mirror: %v", err)
+	}
+	if _, err := f.pool.Exec(context.Background(),
+		`INSERT INTO cron_agent_session_runs (cron_session_id, trigger, state, skip_reason, started_at, finished_at)
+		 VALUES ($1, 'scheduled', 'skipped', 'precheck', now(), now())`, defID); err != nil {
+		t.Fatalf("seed skip row: %v", err)
+	}
+	_, runs := f.getList(t, f.url("/"+defID+"/runs"))
+	sawSkip, sawExit := false, false
+	for _, r := range runs {
+		run := r.(map[string]any)
+		if run["skip_reason"] == "precheck" {
+			sawSkip = true
+		}
+		if run["exit_reason"] == "budget_exceeded" {
+			sawExit = true
+		}
+	}
+	if !sawSkip || !sawExit {
+		t.Fatalf("runs surface missing skip_reason/exit_reason (sawSkip=%v sawExit=%v): %v", sawSkip, sawExit, runs)
+	}
+}
+
 func TestIntegrationCronTranscript302(t *testing.T) {
 	endpoint := os.Getenv("SOLTI_TEST_STORE_ENDPOINT")
 	if endpoint == "" {

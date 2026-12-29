@@ -45,6 +45,17 @@ const run: CronRun = {
 	created_at: "2026-12-22T02:00:00Z",
 };
 
+const disabled: CronSession = {
+	...session,
+	id: "cron-2",
+	name: "flaky",
+	enabled: false,
+	disabled_reason: "consecutive_failures",
+	disable_after_failures: 3,
+	failure_streak: 3,
+	monthly_budget_usd: 25,
+};
+
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status });
 }
@@ -175,6 +186,57 @@ describe("CronPage", () => {
 		expect(body.name).toBe("nightly");
 		expect(body.schedule_cron).toBe("0 2 * * *");
 		expect(body.template.prompt).toBe("do the thing");
+	});
+
+	it("create form posts the §9.4 guardrail fields", async () => {
+		const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions") && init?.method === "POST") {
+				return Promise.resolve(jsonResponse({ ...session }));
+			}
+			if (url.includes("/cron-agent-sessions") && !url.includes("/runs")) {
+				return Promise.resolve(jsonResponse([]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		fireEvent.click(screen.getByText("New cron session"));
+		fireEvent.change(screen.getByPlaceholderText("nightly-cleanup"), { target: { value: "guarded" } });
+		fireEvent.change(screen.getByPlaceholderText("*/5 * * * *"), { target: { value: "0 2 * * *" } });
+		fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "p" } });
+		fireEvent.change(screen.getByLabelText("Per-run budget USD"), { target: { value: "0.5" } });
+		fireEvent.change(screen.getByLabelText("Monthly budget USD"), { target: { value: "25" } });
+		fireEvent.change(screen.getByLabelText("Disable after N failures"), { target: { value: "3" } });
+		fireEvent.change(screen.getByPlaceholderText("optional http(s) gate"), { target: { value: "https://ops.example.test/ready" } });
+		fireEvent.click(screen.getByText("Create"));
+		await waitFor(() => {
+			expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+		});
+		const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")![1] as RequestInit;
+		const body = JSON.parse(String(post.body));
+		expect(body.monthly_budget_usd).toBe(25);
+		expect(body.disable_after_failures).toBe(3);
+		expect(body.precheck_url).toBe("https://ops.example.test/ready");
+		expect(body.template.budget_usd).toBe(0.5);
+	});
+
+	it("shows the disabled banner and run skip/exit reasons", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+			const url = String(input);
+			if (url.includes("/cron-agent-sessions/cron-2/runs")) {
+				return Promise.resolve(jsonResponse([{ ...run, id: "run-skipped", state: "skipped", skip_reason: "precheck" }]));
+			}
+			if (url.includes("/cron-agent-sessions")) {
+				return Promise.resolve(jsonResponse([session, disabled]));
+			}
+			return Promise.reject(new Error(`unexpected fetch ${url}`));
+		});
+		renderCronPage();
+		await waitFor(() => expect(screen.getByText(/Auto-disabled by the budget guardrails/)).toBeTruthy());
+		expect(screen.getByText(/flaky: consecutive_failures/)).toBeTruthy();
+		fireEvent.click(screen.getByText("flaky"));
+		await waitFor(() => expect(screen.getByText("run-skipped")).toBeTruthy());
+		expect(screen.getByText("precheck")).toBeTruthy();
 	});
 
 	it("shows API errors in the error pane", async () => {

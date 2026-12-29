@@ -373,6 +373,21 @@ func TestIntegrationVMBootstrapAndCallbacks(t *testing.T) {
 			map[string]any{"payload": map[string]any{"cpu": 0.4}}, cbHeaders); resp.StatusCode != http.StatusOK {
 			t.Fatalf("metrics status = %d", resp.StatusCode)
 		}
+		// W12 (§7.5/§9.4): a usage-kind metrics payload persists onto
+		// agent_sessions.usage for the scheduler's budget enforcement.
+		usage := map[string]any{"kind": "usage", "input": 10, "output": 20, "cache_read": 0, "cache_write": 0,
+			"total_tokens": 30, "provenance": "measured", "turns_completed": 1}
+		if resp, _ := postJSON(t, ts.URL+"/internal/vm/metrics", map[string]any{"payload": usage}, cbHeaders); resp.StatusCode != http.StatusOK {
+			t.Fatalf("usage metrics status = %d", resp.StatusCode)
+		}
+		var usageRaw []byte
+		if err := pool.QueryRow(ctx, `SELECT usage FROM agent_sessions WHERE id = $1`, sess).Scan(&usageRaw); err != nil {
+			t.Fatalf("usage read: %v", err)
+		}
+		var persisted map[string]any
+		if err := json.Unmarshal(usageRaw, &persisted); err != nil || persisted["kind"] != "usage" || persisted["total_tokens"] != float64(30) {
+			t.Fatalf("usage persisted = %s (%v)", string(usageRaw), err)
+		}
 
 		// Finish → tearing_down (scheduler completes teardown, §8).
 		resp, out = postJSON(t, ts.URL+"/internal/vm/finish", map[string]any{"exit_state": "completed"}, cbHeaders)

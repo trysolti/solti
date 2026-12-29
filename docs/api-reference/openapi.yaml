@@ -1129,6 +1129,10 @@ components:
           minimum: 60
           maximum: 86400
           default: 3600
+        budget_usd:
+          type: number
+          description: Optional per-run spend cap, combined VM + tokens (§6.3, §9.4). The scheduler checks it at spawn and at TURN BOUNDARIES only (never mid-turn); an over-budget run ends failed with exit reason `budget_exceeded`. Must be > 0 when set. Applies to manual and cron sessions.
+          exclusiveMinimum: 0
       additionalProperties: false
     StoredTemplate:
       type: object
@@ -1163,6 +1167,9 @@ components:
           $ref: '#/components/schemas/SealedEnv'
         timeout_seconds:
           type: integer
+        budget_usd:
+          type: number
+          description: Per-run spend cap (§9.4); `0` when unset.
       additionalProperties: false
     SessionState:
       type: string
@@ -1277,6 +1284,23 @@ components:
         webhook_url:
           type: string
           description: Optional http(s) completion webhook; absent when unset.
+        monthly_budget_usd:
+          type: number
+          description: 'Optional calendar-month spend cap across this definition''s runs, combined VM + tokens (§9.4). Over cap → the tick is skipped with skip_reason `budget`. Must be > 0 when set.'
+          exclusiveMinimum: 0
+        disable_after_failures:
+          type: integer
+          description: 'Optional consecutive-failure auto-disable (§9.4). At N failed runs in a row the definition is disabled with disabled_reason `consecutive_failures`; re-enable via PATCH. Must be >= 1 when set.'
+          minimum: 1
+        failure_streak:
+          type: integer
+          description: Current consecutive-failure counter (§9.2); reset by any successful run.
+        precheck_url:
+          type: string
+          description: 'Optional zero-cost gate (§9.4) — a GET before spawn; 2xx + non-empty body proceeds, anything else skips the tick with skip_reason `precheck`.'
+        disabled_reason:
+          type: string
+          description: Why the definition was auto-disabled (e.g. `consecutive_failures`); cleared on re-enable.
         enabled:
           type: boolean
           description: Paused when `false` (scheduler skips; manual trigger still works).
@@ -1327,6 +1351,17 @@ components:
         webhook_url:
           type: string
           description: Optional http(s) URL for completion webhooks; generates the one-time `webhook_secret`.
+        monthly_budget_usd:
+          type: number
+          description: Optional calendar-month spend cap (§9.4); must be > 0 when set.
+          exclusiveMinimum: 0
+        disable_after_failures:
+          type: integer
+          description: Optional consecutive-failure auto-disable (§9.4); must be >= 1 when set.
+          minimum: 1
+        precheck_url:
+          type: string
+          description: Optional zero-cost precheck gate URL (http(s)) fetched before spawn (§9.4).
       additionalProperties: false
     CronSessionUpdateRequest:
       type: object
@@ -1347,10 +1382,22 @@ components:
           description: New http(s) URL, or empty string to clear.
         enabled:
           type: boolean
+          description: Setting `true` re-enables the definition and clears `disabled_reason`.
+        monthly_budget_usd:
+          type: number
+          description: Optional calendar-month spend cap (§9.4); must be > 0 when set. Omitted = unchanged.
+          exclusiveMinimum: 0
+        disable_after_failures:
+          type: integer
+          description: Optional consecutive-failure auto-disable (§9.4); must be >= 1 when set. Omitted = unchanged.
+          minimum: 1
+        precheck_url:
+          type: string
+          description: New precheck gate URL, or empty string to clear (§9.4).
       additionalProperties: false
     CronRun:
       type: object
-      description: One execution of a cron definition; `agent_session_state` mirrors the linked session's live state.
+      description: One execution of a cron definition; `agent_session_state` mirrors the linked session's live state. Ticks skipped before spawn land `skipped` run rows with a `skip_reason` (§9.4).
       required: [id, cron_session_id, trigger, state, created_at]
       properties:
         id:
@@ -1367,10 +1414,17 @@ components:
           type: string
           enum: [scheduled, manual]
         state:
-          $ref: '#/components/schemas/SessionState'
+          $ref: '#/components/schemas/CronRunState'
         agent_session_state:
           type: string
           description: Live state of the linked agent session; authoritative probe. Absent when there is no linked session yet.
+        skip_reason:
+          type: string
+          description: Why the tick was skipped before spawn (§9.4) — `precheck` (gate blocked) or `budget` (monthly cap). Present only on `skipped` runs.
+          enum: [precheck, budget]
+        exit_reason:
+          type: string
+          description: The linked session's terminal error (§9.4) — e.g. `budget_exceeded` when the per-run guardrail stopped the run. Present on finished runs.
         started_at:
           type: [string, 'null']
           format: date-time
@@ -1381,6 +1435,10 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+    CronRunState:
+      type: string
+      description: Run-row state — mirrors the linked session's lifecycle (§9.2) plus `skipped` for ticks skipped before spawn (§9.4 precheck gate / monthly cap).
+      enum: [scheduled, provisioning, booting, running, idle, turn_running, tearing_down, completed, failed, canceled, skipped]
     CronTriggerResponse:
       type: object
       required: [run_id, agent_session_id, trigger, state]

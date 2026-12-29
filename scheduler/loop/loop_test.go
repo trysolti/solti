@@ -36,6 +36,7 @@ type memStore struct {
 	volumeSessions map[string]string // volume id → last_session_id
 	volumeCron     map[string]string // volume id → cron session id (persistent)
 	workspaceOf    map[string]json.RawMessage
+	skipReasons    map[string]string // skipped run id → §9.4 skip_reason
 	nextInsert     int
 }
 
@@ -220,11 +221,17 @@ func (m *memStore) eventKinds(id string) []string {
 	return out
 }
 
-// fakeEstimator satisfies the §11 seam.
+// fakeEstimator satisfies the §11 seam (VM estimate + W12 token cost:
+// $0.01/VM-hour, $1 per 1M tokens regardless of category).
 type fakeEstimator struct{}
 
 func (fakeEstimator) EstimateFor(_ context.Context, _ compute.ProviderName, _ string, _ bool) (cost.Estimate, error) {
 	return cost.Estimate{USDPerHour: 0.01, Source: "bundled"}, nil
+}
+
+func (fakeEstimator) CostForTokens(_ context.Context, _, _ string, usage cost.TokenUsage) (cost.TokenCost, error) {
+	perM := float64(usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite) / 1e6
+	return cost.TokenCost{Total: perM, Source: "fake", Matched: true}, nil
 }
 
 // countingBackend counts mints (asserts the §7.2 token issuance).
