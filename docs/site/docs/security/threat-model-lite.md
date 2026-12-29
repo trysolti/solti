@@ -35,6 +35,6 @@ Workers are the least-trusted runtime. The design keeps what they know minimal a
 - TLS trust depends on the ingress/LB terminating TLS properly — see [Transport](./transport).
 - Spot VMs run on shared cloud hardware; treat anything written to local disk as ephemeral and non-sensitive ([VM lifecycle](../concepts/vm-lifecycle)).
 
-## Banned by construction
+## What Solti deliberately leaves out
 
-The codebase is kept minimal by design: the repository contains no billing, quota-gating, admin-dashboard, or static-credential-connection code paths. The project ships only the scheduler core documented in these pages.
+The repository contains no billing, quota-gating, admin-dashboard, or static-credential-connection code paths. What you deploy is the scheduler core documented in these pages.

@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Common issues
 
-Failure modes grounded in the implementation — no invented error strings; anything quoted here comes from the code.
+Every error string below is quoted from the code, and each fix matches the actual behavior.
 
 ## Bootstrap re-runs
 

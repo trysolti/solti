@@ -6,7 +6,7 @@ sidebar_position: 2
 
 # Session templates
 
-A **session template** is the JSON payload that fully describes an agent session. The same shape is used to create one-off agent sessions and as the `template` column of cron agent sessions.
+A **session template** is the JSON payload that fully describes an agent session. The same shape is used to create one-off agent sessions and as the `template` of a cron agent session.
 
 ## Fields
 

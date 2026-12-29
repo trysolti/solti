@@ -1,21 +1,22 @@
 /* How it works — the session lifecycle from the spec: template → provision →
-   tunnel + viewer → teardown; cron repeats on a schedule. */
+   tunnel + viewer → teardown; cron repeats on a schedule. Tight bodies,
+   concrete nouns only. */
 const STEPS = [
   {
     title: "Define a template",
-    body: "Prompt, system prompt, model provider/model, container image, env and timeout — declared once, reused everywhere.",
+    body: "Prompt, model, image, env, timeout. Declared once, reused everywhere.",
   },
   {
-    title: "Solti provisions a spot VM",
-    body: "A spot VM is provisioned in your own cloud account (single cloud per deployment, host-attached IAM — zero stored keys).",
+    title: "Provision a spot VM",
+    body: "In your own cloud account, with host-attached IAM and zero stored keys.",
   },
   {
-    title: "Tunnel + live viewer",
-    body: "The session container dials the gateway over outbound-only WSS; you watch the run live in the built-in viewer.",
+    title: "Watch it live",
+    body: "The container dials the gateway over outbound-only WSS. No inbound ports.",
   },
   {
-    title: "Teardown — or repeat on cron",
-    body: "Post-turn teardown frees the VM and the spend. Cron agent sessions repeat the whole cycle on tz-aware schedules.",
+    title: "Teardown, then repeat",
+    body: "Teardown frees the VM after the final turn. Cron sessions repeat on tz-aware schedules.",
   },
 ] as const;
 
@@ -25,7 +26,7 @@ export function HowItWorks() {
       <div className="shell">
         <div className="section-head">
           <h2>How it works</h2>
-          <p className="lead">Jobs and CronJobs semantics for agent sessions — provision, run, watch, tear down, repeat.</p>
+          <p className="lead">Provision, run, watch, tear down, repeat.</p>
         </div>
         <div className="steps">
           {STEPS.map((s, i) => (

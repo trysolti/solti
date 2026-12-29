@@ -74,35 +74,36 @@
   margin-left: auto;
 }
 
-/* ---------- hero ---------- */
+/* ---------- hero ----------
+   Left-set like a document, not a splash: short display line, one-sentence
+   subtitle, CTA, then the quickstart terminal with a mono caption. */
 .hero {
-  padding: 96px 0 72px;
-  text-align: center;
+  padding: 88px 0 64px;
+  text-align: left;
 }
 
 .hero h1 {
   /* upright serif editorial display — the only serif on the page */
   font-family: var(--font-serif);
   font-weight: 600;
-  font-size: clamp(30px, 4.6vw, 46px);
+  font-size: clamp(32px, 4.2vw, 44px);
   line-height: 1.15;
   letter-spacing: -0.015em;
-  max-width: 840px;
-  margin: 0 auto;
+  max-width: 640px;
+  margin: 0;
 }
 
 .hero .tagline {
-  max-width: 700px;
-  margin: 18px auto 0;
-  font-size: 16px;
+  max-width: 540px;
+  margin: 16px 0 0;
+  font-size: 17px;
   color: var(--text-2);
 }
 
 .hero-cta {
   display: flex;
-  justify-content: center;
   gap: 12px;
-  margin-top: 28px;
+  margin-top: 26px;
   flex-wrap: wrap;
 }
 
@@ -112,14 +113,15 @@
   text-decoration: none;
 }
 
+/* mono caption under the terminal figure */
 .hero-note {
-  margin-top: 20px;
+  margin-top: 14px;
 }
 
 /* ---------- quickstart terminal ---------- */
 .terminal {
   max-width: 640px;
-  margin: 36px auto 0;
+  margin: 32px 0 0;
   text-align: left;
 }
 
@@ -129,11 +131,13 @@
 }
 
 .section-features {
-  padding: 64px 0;
+  padding: 72px 0;
 }
 
+/* alternating surface tone — static sectioning instead of any motion or glow */
 .section-how {
-  padding: 56px 0 72px;
+  padding: 64px 0 80px;
+  background: var(--page-deep);
 }
 
 .section-head h2 {
@@ -181,8 +185,12 @@
   color: var(--accent);
 }
 
+/* step headings in mono — the sans/mono pairing Peach uses for artifacts;
+   same size step as feature h3s so hierarchy stays flat-but-clear */
 .step h3 {
+  font-family: var(--font-mono);
   font-size: 15px;
+  letter-spacing: 0;
 }
 
 .step p {
@@ -242,7 +250,7 @@
   }
 
   .hero {
-    padding: 64px 0 48px;
+    padding: 56px 0 48px;
   }
 
   .footer-links {

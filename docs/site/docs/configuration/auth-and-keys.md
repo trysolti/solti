@@ -11,7 +11,7 @@ Auth is **built into `solti-api`** — no separate auth service. The identity mo
 ## Email/password
 
 - Stored as **argon2id** hashes (`users.password_hash`).
-- Login is **rate-limited** (a Redis token bucket when Redis is configured; an in-process fixed window — 10 attempts/minute — otherwise). Unknown email and wrong password return the **same** response, with a timing-parity hash comparison, so accounts cannot be enumerated.
+- Login is **rate-limited** (a Redis token bucket when Redis is configured; an in-process fixed window of 10 attempts/minute otherwise). Unknown email and wrong password return the **same** response, with a timing-parity hash comparison, so accounts cannot be enumerated.
 - Email verification is **off by default** in self-host mode.
 
 ## API keys (`sk_`)
@@ -47,7 +47,7 @@ The refresh token is stored in the **OS keychain**, with an 0600 credential file
 
 ## First-boot bootstrap
 
-Fresh installs come up already authenticated: the declarative bootstrap creates the initial user, org, project — and optionally a first `sk_` API key — from `/etc/solti/bootstrap.yaml` (`SOLTI_BOOTSTRAP_FILE`) or inline `SOLTI_BOOTSTRAP_*` envs, in a single transaction, idempotently guarded by a SHA-256 digest of the declaration:
+Fresh installs come up already authenticated: the declarative bootstrap creates the initial user, org, project, and optionally a first `sk_` API key, from `/etc/solti/bootstrap.yaml` (`SOLTI_BOOTSTRAP_FILE`) or inline `SOLTI_BOOTSTRAP_*` envs, in a single transaction, idempotently guarded by a SHA-256 digest of the declaration:
 
 ```yaml
 version: 1

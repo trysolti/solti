@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting"
-description: "Failure modes grounded in the code, with conservative fixes."
+description: "Real failure modes and their fixes, with error strings quoted from the code."
 sidebar_position: 1
 slug: /troubleshooting
 ---

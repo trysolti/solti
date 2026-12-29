@@ -3,7 +3,7 @@ import type { Config } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
 
 const config: Config = {
-  title: "Solti Scheduler",
+  title: "Solti",
   tagline: "Self-hostable scheduler for AI agent sessions",
   favicon: "img/favicon.svg",
 
@@ -62,7 +62,7 @@ const config: Config = {
       respectPrefersColorScheme: true,
     },
     navbar: {
-      title: "Solti Scheduler",
+      title: "Solti",
       logo: {
         alt: "Solti",
         src: "img/solti-mark.svg",

@@ -10,7 +10,7 @@ sidebar_position: 4
 
 ## Baked images
 
-`solti bake-image` runs the Packer templates from [`deploy/packer`](https://github.com/solti-oss/solti/tree/main/deploy/packer) — `gcp.pkr.hcl`, `aws.pkr.hcl`, `azure.pkr.hcl` — authenticated with the **host's attached IAM credentials** (no stored cloud keys):
+`solti bake-image` runs the Packer templates in [`deploy/packer`](https://github.com/solti-oss/solti/tree/main/deploy/packer) (`gcp.pkr.hcl`, `aws.pkr.hcl`, `azure.pkr.hcl`), authenticated with the **host's attached IAM credentials** (no stored cloud keys):
 
 ```bash
 solti bake-image \

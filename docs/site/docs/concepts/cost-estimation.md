@@ -6,7 +6,7 @@ sidebar_position: 7
 
 # Cost estimation
 
-Every session row carries a **cost estimate** — `cost_estimate {usd_per_hour, usd_total, source}`. The dashboard project page shows live runtime plus the estimated cost, and cron sessions aggregate estimates per run.
+Every session carries a **cost estimate** — `cost_estimate {usd_per_hour, usd_total, source}`. The dashboard project page shows live runtime plus the estimated cost, and cron sessions aggregate estimates per run.
 
 :::caution[Estimation only]
 Everything here is an **estimate** derived from provider price data. Solti has **no** billing, invoicing, plans, quotas, or payment code anywhere — cost visibility is estimation-only. UI copy labels every figure "estimated".
@@ -31,6 +31,10 @@ The `source` field in each estimate records which table produced it.
 - Cron runs list the estimate per run alongside duration.
 
 Estimates are attached to sessions by the control plane at provision time and included in the [VM bootstrap bundle](./vm-lifecycle#2-one-time-vm-token-bootstrap) as cost-estimate metadata.
+
+## Optional: Scarcity integration
+
+If you run the [Scarcity router](./vm-lifecycle#optional-scarcity-integration) for placement, point `cost.price_table` at a `url:<json-url>` table kept current from the same view of the market, such as a table your Scarcity deployment serves. Solti refreshes it daily, and the `source` field on each estimate records which table produced it.
 
 ## Related
 

@@ -4,10 +4,11 @@ import userEvent from "@testing-library/user-event";
 import App from "../App";
 
 describe("docs landing App", () => {
-  it("renders the tagline hero, feature grid and real external links", () => {
+  it("renders the owner-confirmed hero, feature grid and real external links", () => {
     render(<App />);
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Kubernetes Jobs \+ CronJobs for agent sessions/);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Agents that run while you sleep");
+    expect(screen.getByText("Scheduled sessions in your cloud, finished before your morning coffee.")).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(10); // 6 features + 4 steps
     // header, hero and footer all link out — verify every instance is real
     for (const link of screen.getAllByRole("link", { name: "GitHub" })) {
@@ -15,6 +16,9 @@ describe("docs landing App", () => {
     }
     for (const link of screen.getAllByRole("link", { name: "API Reference" })) {
       expect(link).toHaveAttribute("href", "https://api.docs.solti.run");
+    }
+    for (const link of screen.getAllByRole("link", { name: "Scarcity" })) {
+      expect(link).toHaveAttribute("href", "https://scarcity.solti.run");
     }
     // the quickstart CTA must keep pointing at the docs quickstart page
     expect(screen.getByRole("link", { name: /quickstart/i })).toHaveAttribute(

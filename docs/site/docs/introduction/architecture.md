@@ -17,7 +17,7 @@ import ArchitectureDiagram from "@site/src/components/ArchitectureDiagram";
 | Component | Role |
 | --- | --- |
 | `solti-api` | REST API (`:8080`), built-in auth, declarative first-boot bootstrap, VM provisioning orchestration, provider adapters, cost estimation. Applies embedded SQL migrations at startup. Serves `/healthz`, `/readyz`, `/metrics`. |
-| `solti-scheduler` | Tick loop (default 5 s). Claims due work with Postgres `FOR UPDATE SKIP LOCKED` — safe for multiple replicas — and guards non-idempotent transitions with Redis locks and cooldowns. Runs cron agent sessions and the idle-kill rule. |
+| `solti-scheduler` | Tick loop (default 5 s). Claims due work with Postgres `FOR UPDATE SKIP LOCKED` (safe for multiple replicas) and guards non-idempotent transitions with Redis locks and cooldowns. Runs cron agent sessions and the idle-kill rule. |
 | `solti-session-gateway` | Exposes `wss://…/tunnel` (worker side) and `wss://…/view` (human viewer side). Multi-pod deployments relay frames for a session *S* over the Redis Pub/Sub channel `gw:tunnel:{S}`. |
 | `solti-dashboard` | React/TypeScript SPA served by nginx. Single-tenant operator UI with the 1-org/1-project auto-redirect rule. |
 

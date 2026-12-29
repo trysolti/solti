@@ -12,6 +12,20 @@ Every agent session owns exactly one VM in your cloud account. The lifecycle has
 
 The scheduler picks up a session in state `scheduled` and asks the placement router for region/zone (default: `fixed_region_spot` — your configured home region, spot per `deployment.vm.spot`). It then provisions through the `ComputeProvider` for your single cloud, using the **host's attached identity**. The session moves `scheduled → provisioning`.
 
+### Optional: Scarcity integration
+
+With `router.kind: scarcity_intra_cloud`, the placement step instead queries the [Scarcity](https://scarcity.solti.run) REST API (`POST /v1/recommend` semantics) for intra-cloud spot region/zone candidates before provisioning. Configuration:
+
+```yaml
+router:
+  kind: scarcity_intra_cloud        # default: fixed_region_spot
+  scarcity:
+    base_url: ""                    # Scarcity API endpoint (required)
+    api_key_env: SCARCITY_API_KEY   # env-var NAME holding the sk_ key; never inline
+```
+
+Recommendations that name a different cloud are rejected: the router only places sessions inside the deployment's own cloud.
+
 ## 2. One-time VM-token bootstrap
 
 The VM is created with a cloud user-data payload (GCP `startup-script`, AWS `cloud-init` user-data, Azure `CustomData`) containing only:

@@ -20,7 +20,7 @@ A **cron agent session** pairs a timezone-aware cron expression with a session t
 
 ## Workspace
 
-A **workspace** is the working volume a session operates on, backed by the configured storage provider. `workspace_volumes` are either `persistent` (reused across runs of a cron session) or `ephemeral` (fresh per run, deleted after the post-run sync). Terminal states trigger a workspace sync — workspace volume plus `chat.jsonl` — before the session closes.
+A **workspace** is the working volume a session operates on, backed by the configured storage provider. `workspace_volumes` are either `persistent` (reused across runs of a cron session) or `ephemeral` (fresh per run, deleted after the post-run sync). Terminal states trigger a workspace sync (workspace volume plus `chat.jsonl`) before the session closes.
 
 ## chat.jsonl
 

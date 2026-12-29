@@ -1,12 +1,12 @@
 ---
 title: "Platform overview"
-description: "What the Solti Scheduler is, where it fits, and what ships in the open-source distribution."
+description: "What Solti is, and what ships in the open-source distribution."
 sidebar_position: 2
 ---
 
 # Platform overview
 
-Solti Scheduler is a **self-hostable scheduler for AI agent sessions**. You define a *session template* — prompt, system prompt, model provider/model, container image, environment, timeout — and Solti:
+Solti is a **self-hostable scheduler for AI agent sessions**. You define a *session template* (prompt, system prompt, model provider/model, container image, environment, timeout) and Solti:
 
 1. provisions a spot VM **in your own cloud account** (GCP, AWS, or Azure),
 2. runs the session container on that VM,
@@ -16,13 +16,13 @@ Solti Scheduler is a **self-hostable scheduler for AI agent sessions**. You defi
 
 Recurring agent sessions run on cron schedules with timezone support and concurrency policies.
 
-## Positioning
+## Why Solti
 
-> "Kubernetes Jobs + CronJobs for agent sessions, **without the cluster**."
-
-- **Single VM node per session** — each agent session gets its own VM; there is no shared node pool to manage.
-- **Single cloud per deployment** — one deployment targets exactly one of `gcp`, `aws`, or `azure`, using the **host's attached identity** (ADC, instance profile, or managed identity). No cross-cloud routing, ever.
-- **No Solti-operated fleet** — workers run in *your* cloud account, under your IAM.
+- **One VM per session.** Every agent session gets its own spot VM, so a stuck or noisy run never affects another session.
+- **Workers run in your cloud account.** Solti provisions VMs under your IAM; there is no Solti-operated fleet holding your prompts, workspaces, or images.
+- **No stored cloud credentials.** The control plane authenticates with the identity attached to its host (ADC, instance profile, or managed identity), and worker VMs receive only short-lived, session-scoped tokens.
+- **One cloud per deployment.** Each deployment targets exactly one of `gcp`, `aws`, or `azure`, so there is no cross-cloud routing to configure or audit.
+- **No cluster to manage.** `docker compose up -d` brings up the whole control plane on one node; move to the Helm chart when you want autoscaling.
 
 ## What is in the box
 
@@ -42,7 +42,7 @@ Recurring agent sessions run on cron schedules with timezone support and concurr
 
 ## Self-hosted, estimation-only
 
-Solti is fully self-hosted: everything above runs in **your** infrastructure, against **your** cloud account. There are no plans, billing, quotas, or payment flows, and there is no vendor lock-in — your sessions, workspaces, and images live in your own account. The only cost-related feature is **estimated** cloud-cost visibility per session, derived from provider price data — see [Cost estimation](../concepts/cost-estimation).
+Solti is fully self-hosted: everything above runs in **your** infrastructure, against **your** cloud account. There are no plans, billing, quotas, or payment flows, and your sessions, workspaces, and images live in your own account. The only cost-related feature is **estimated** cloud-cost visibility per session, derived from provider price data (see [Cost estimation](../concepts/cost-estimation)).
 
 ## Licensing
 

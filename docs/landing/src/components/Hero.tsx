@@ -12,18 +12,15 @@ const QUICKSTART = [
   { kind: "cmd", text: "open http://localhost:8080" },
 ] as const;
 
+/* Owner-confirmed hero copy — set exactly, no pill above the headline, no
+   accent em. The mono line sits under the terminal as a figure caption. */
 export function Hero() {
   return (
     <section className="hero">
       <div className="shell">
-        <h1>
-          Kubernetes Jobs + CronJobs for agent sessions,{" "}
-          <em className="accent">without the cluster</em>
-        </h1>
+        <h1>Agents that run while you sleep</h1>
         <p className="tagline">
-          Define a session template — prompt, model, container image, env, timeout — and Solti provisions a spot VM in your own
-          cloud account, runs the session container, tunnels it, streams it, and tears it down. Cron agent sessions repeat it on
-          tz-aware schedules with concurrency policies and idle-kill.
+          Scheduled sessions in your cloud, finished before your morning coffee.
         </p>
         <div className="hero-cta">
           <a className="btn primary" href="https://docs.solti.run/getting-started/quickstart/" target="_blank" rel="noreferrer">
@@ -33,7 +30,6 @@ export function Hero() {
             GitHub
           </a>
         </div>
-        <p className="label mono hero-note">Spot VMs in your own cloud · GCP · AWS · Azure</p>
         <div className="terminal" id="quickstart">
           <div className="terminal-bar" aria-hidden="true">
             <span className="light" />
@@ -56,6 +52,7 @@ export function Hero() {
             ))}
           </pre>
         </div>
+        <p className="label mono hero-note">Spot VMs in your own cloud · GCP · AWS · Azure</p>
       </div>
     </section>
   );
