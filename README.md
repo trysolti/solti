@@ -70,4 +70,14 @@ listens on `:8080` (`/healthz`, `/readyz`, `/metrics`).
 
 ## License
 
-Apache-2.0 — see [LICENSE](./LICENSE).
+Split per artifact — see [NOTICE.md](./NOTICE.md):
+
+- **Scheduler product** (server, agent harness, VM init, CLI, dashboard,
+  deploy, tools): AGPL-3.0-only — see [LICENSE](./LICENSE).
+- **Client SDKs** (`sdks/go`, `sdks/ts`, `sdks/python`) and the reference
+  agent image (`deploy/agent-image/`): Apache-2.0 (per-directory LICENSE).
+- **Docs** (`docs/`): CC-BY-4.0.
+
+Contributions are accepted under the
+[CLA](./CLA.md). Copyright (c) 2026 Solti — sole proprietorship of
+Hwang Hyeongyu.

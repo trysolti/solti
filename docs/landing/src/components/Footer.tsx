@@ -9,7 +9,7 @@ export function Footer() {
             <img className="brand-mark" src="/solti-mark.svg" alt="" width={13} height={18} />
             <span className="brand-name mono">solti</span>
           </a>
-          <span className="footer-note">Apache-2.0 / MIT · self-hostable scheduler for AI agent sessions</span>
+          <span className="footer-note">AGPL-3.0 · self-hostable scheduler for AI agent sessions</span>
           <span className="footer-note">
             Cloud &amp; model price intelligence:{" "}
             <a href={LINKS.scarcity} target="_blank" rel="noreferrer">

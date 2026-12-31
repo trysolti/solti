@@ -118,7 +118,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} Solti contributors. Apache-2.0 / MIT.`,
+      copyright: `Copyright © ${new Date().getFullYear()} Solti. AGPL-3.0 (core) · Apache-2.0 (SDKs) · CC-BY-4.0 (docs).`,
     },
     prism: {
       theme: prismThemes.github,
