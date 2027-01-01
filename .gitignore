@@ -16,3 +16,4 @@ dashboard/dist/
 
 # test scratch
 /tmp/
+deploy/packer/packer-manifest-gcp.json
