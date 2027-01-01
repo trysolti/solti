@@ -95,8 +95,8 @@ test("claude adapter: resume flag rides the second turn; prompt rides stdin", as
   const frames = [];
   await adapter.turn("first message", { emit: (f) => frames.push(f) });
   await adapter.turn("second message", { emit: (f) => frames.push(f) });
-  assert.equal(calls[0].args.join(" "), "-p --output-format stream-json");
-  assert.match(calls[1].args.join(" "), /^-p --output-format stream-json --resume sess-claude-1/);
+  assert.equal(calls[0].args.join(" "), "-p --output-format stream-json --verbose");
+  assert.match(calls[1].args.join(" "), /^-p --output-format stream-json --verbose --resume sess-claude-1/);
   assert.ok(frames.some((f) => f.type === REC.COMPLETED && f.usage));
 });
 
