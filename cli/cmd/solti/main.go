@@ -13,7 +13,7 @@ import (
 	"github.com/trysolti/solti/cli/solticli"
 )
 
-const version = "0.1.0-dev"
+const version = "1.0.0"
 
 func main() {
 	if len(os.Args) < 2 {
