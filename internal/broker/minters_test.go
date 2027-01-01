@@ -48,15 +48,6 @@ func stsFake(t *testing.T, secret string, saw *AssumeRoleRequest) *httptest.Serv
 		}
 		_ = xml.NewEncoder(w).Encode(struct {
 			XMLName xml.Name `xml:"AssumeRoleResponse"`
-			Result  struct {
-				Credentials struct {
-					AccessKeyID     string `xml:"AccessKeyId"`
-					SecretAccessKey string `xml:"SecretAccessKey"`
-					SessionToken    string `xml:"SessionToken"`
-					Expiration      string `xml:"Expiration"`
-				} `xml:"AssumeRoleResult>Credentials"`
-			} `xml:"AssumeRoleResult"`
-		}{Result: struct {
 			Credentials struct {
 				AccessKeyID     string `xml:"AccessKeyId"`
 				SecretAccessKey string `xml:"SecretAccessKey"`
@@ -68,7 +59,7 @@ func stsFake(t *testing.T, secret string, saw *AssumeRoleRequest) *httptest.Serv
 			SecretAccessKey string `xml:"SecretAccessKey"`
 			SessionToken    string `xml:"SessionToken"`
 			Expiration      string `xml:"Expiration"`
-		}{AccessKeyID: "ASIA-NEW", SecretAccessKey: "sec-new", SessionToken: "tok-new", Expiration: "2026-01-01T01:00:00Z"}}})
+		}{AccessKeyID: "ASIA-NEW", SecretAccessKey: "sec-new", SessionToken: "tok-new", Expiration: "2026-01-01T01:00:00Z"}})
 	}))
 }
 

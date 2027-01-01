@@ -14,13 +14,22 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"net/http"
+"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"time"
 
 	"golang.org/x/oauth2/google"
 )
+
+// xmlnsRe strips default-namespace attributes. Real STS/GCP responses
+// carry xmlns="…" (the fakes don't), and encoding/xml field paths do
+// not match namespaced elements unless the struct knows the URI — so
+// parse against a namespace-free copy instead.
+var xmlnsRe = regexp.MustCompile(`\s+xmlns="[^"]*"`)
+
+func stripXMLNS(b []byte) []byte { return xmlnsRe.ReplaceAll(b, nil) }
 
 // AssumeRoleRequest is one per-run STS assumption.
 type AssumeRoleRequest struct {
@@ -147,19 +156,21 @@ func (m *STSMinter) AssumeRole(ctx context.Context, req AssumeRoleRequest) (AWSC
 		return AWSCreds{}, fmt.Errorf("broker: sts assume role: status %d", resp.StatusCode)
 	}
 	var out struct {
-		Result struct {
-			Credentials struct {
-				AccessKeyID     string `xml:"AccessKeyId"`
-				SecretAccessKey string `xml:"SecretAccessKey"`
-				SessionToken    string `xml:"SessionToken"`
-				Expiration      string `xml:"Expiration"`
-			} `xml:"AssumeRoleResult>Credentials"`
-		} `xml:"AssumeRoleResult"`
+		// Flattened path on purpose: encoding/xml fills a field inside a
+		// consumed parent struct with a chained path only if the wire
+		// nests that path twice — real STS does not (found by the live
+		// STS leg, G-BROKER).
+		Credentials struct {
+			AccessKeyID     string `xml:"AccessKeyId"`
+			SecretAccessKey string `xml:"SecretAccessKey"`
+			SessionToken    string `xml:"SessionToken"`
+			Expiration      string `xml:"Expiration"`
+		} `xml:"AssumeRoleResult>Credentials"`
 	}
-	if err := xml.Unmarshal(raw, &out); err != nil {
+	if err := xml.Unmarshal(stripXMLNS(raw), &out); err != nil {
 		return AWSCreds{}, fmt.Errorf("broker: sts response: %w", err)
 	}
-	c := out.Result.Credentials
+	c := out.Credentials
 	if c.AccessKeyID == "" {
 		return AWSCreds{}, fmt.Errorf("broker: sts response carried no credentials")
 	}
