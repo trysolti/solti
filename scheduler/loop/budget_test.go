@@ -318,9 +318,15 @@ func TestMonthToDateExcludesPreviousMonth(t *testing.T) {
 	registerDef(store, def)
 	l := newCronTestLoop(store, compute.NewFakeProvider(compute.GCP))
 
-	now := time.Now()
-	thisMonth := time.Date(now.Year(), now.Month(), 5, 12, 0, 0, 0, time.UTC)
-	lastMonth := thisMonth.AddDate(0, -1, 0)
+	now := time.Now().UTC()
+	monthStart := cost.MonthStartUTC(now)
+	lastMonth := monthStart.Add(-time.Hour)
+	thisMonth := now.Add(-time.Minute) // always inside the current month and in the past
+	if thisMonth.Before(monthStart.Add(time.Minute)) {
+		// Running within ~2 min of the month boundary — pin the sample to
+		// just inside the new month instead of just before now.
+		thisMonth = monthStart.Add(time.Second)
+	}
 	if !lastMonth.Before(thisMonth) {
 		t.Skip("date arithmetic degenerate around month boundaries")
 	}
