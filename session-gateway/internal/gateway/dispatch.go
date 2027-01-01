@@ -89,11 +89,16 @@ func (d *APIDispatcher) Dispatch(ctx context.Context, sessionID string) (string,
 // dispatchControlFrame is the gateway-issued §9.1 control frame the
 // agent runtime consumes (non-"solti" frames relay; this one does not).
 func dispatchControlFrame(prompt, runID string) []byte {
-	frame, _ := json.Marshal(map[string]any{
-		"solti":  "dispatch",
-		"prompt": prompt,
-		"run_id": runID,
-	})
+	// Struct, not map: the harness's control-frame fast path requires
+	// "solti" to be the FIRST key (payload[1:8]), and map marshaling
+	// orders keys alphabetically — a map silently produces a frame the
+	// worker classifies as payload (found by the live cron leg; the
+	// viewers frame was struct-built and always parsed).
+	frame, _ := json.Marshal(struct {
+		Solti  string `json:"solti"`
+		Prompt string `json:"prompt"`
+		RunID  string `json:"run_id"`
+	}{Solti: "dispatch", Prompt: prompt, RunID: runID})
 	return frame
 }
 

@@ -6,6 +6,7 @@ package gateway
 // a failed lookup is best-effort (logged, dropped).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -250,4 +251,22 @@ type stubFunc func(sessionID string) (prompt, runID string, ok bool, err error)
 
 func (f stubFunc) Dispatch(_ context.Context, sessionID string) (string, string, bool, error) {
 	return f(sessionID)
+}
+// Contract regression: the dispatch control frame MUST carry "solti" as
+// the first key — the harness's parseControl fast path requires it
+// (payload[1:8]); a map-built frame orders keys alphabetically and the
+// dispatch is silently classified as payload (live cron leg, G-CRON).
+func TestDispatchControlFrameSoltiFirst(t *testing.T) {
+	frame := dispatchControlFrame("the prompt", "run-1")
+	if !bytes.HasPrefix(frame, []byte(`{"solti":"dispatch"`)) {
+		t.Fatalf("dispatch frame = %s, want {\"solti\":\"dispatch\",...} prefix", frame)
+	}
+	var ctrl struct {
+		Solti  string `json:"solti"`
+		Prompt string `json:"prompt"`
+		RunID  string `json:"run_id"`
+	}
+	if err := json.Unmarshal(frame, &ctrl); err != nil || ctrl.Solti != "dispatch" || ctrl.Prompt != "the prompt" || ctrl.RunID != "run-1" {
+		t.Fatalf("dispatch frame fields = %s (%v)", frame, err)
+	}
 }
