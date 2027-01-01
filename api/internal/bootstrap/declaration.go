@@ -1,5 +1,5 @@
 // Package bootstrap implements solti's declarative headless first-boot
-// bootstrap (solti-oss spec §5, decision B-2): a fresh compose or Helm
+// bootstrap (trysolti spec §5, decision B-2): a fresh compose or Helm
 // install becomes a working, logged-in system with zero interactive
 // setup. Runs inside solti-api at startup, before listening, after
 // migrations.

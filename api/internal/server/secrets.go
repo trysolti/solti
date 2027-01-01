@@ -1,6 +1,6 @@
 package server
 
-// Project secret registry endpoints (solti-oss spec §7.6, W13) under
+// Project secret registry endpoints (trysolti spec §7.6, W13) under
 // /v1, guarded by requireAuth (JWT user or sk_ key, §4). The registry
 // stores ${secrets.NAME} values SEALED at rest (secretsbox, §12); NO
 // endpoint ever returns a value — list/read expose name + description +
@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/solti-oss/solti/internal/broker"
+	"github.com/trysolti/solti/internal/broker"
 )
 
 // secretJSON is the list/read shape — never a value.

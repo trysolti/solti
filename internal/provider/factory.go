@@ -9,16 +9,16 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/solti-oss/solti/internal/config"
-	"github.com/solti-oss/solti/internal/provider/aws"
-	"github.com/solti-oss/solti/internal/provider/azure"
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/provider/gcp"
-	"github.com/solti-oss/solti/internal/provider/oci"
-	"github.com/solti-oss/solti/internal/provider/registry"
-	"github.com/solti-oss/solti/internal/provider/router"
-	"github.com/solti-oss/solti/internal/provider/s3compat"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/config"
+	"github.com/trysolti/solti/internal/provider/aws"
+	"github.com/trysolti/solti/internal/provider/azure"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/gcp"
+	"github.com/trysolti/solti/internal/provider/oci"
+	"github.com/trysolti/solti/internal/provider/registry"
+	"github.com/trysolti/solti/internal/provider/router"
+	"github.com/trysolti/solti/internal/provider/s3compat"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // StorageDeps carries the builtin-stack secrets (compose `.env` /

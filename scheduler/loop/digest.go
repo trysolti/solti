@@ -1,4 +1,4 @@
-// W14 daily project digest (solti-oss spec §9.5): one message per
+// W14 daily project digest (trysolti spec §9.5): one message per
 // project per day at the deployment's configured UTC hour
 // (notifications.digest_hour), aggregating the previous UTC day's runs
 // — counts by state incl. skipped ticks + reasons, total estimated
@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/notify"
+	"github.com/trysolti/solti/internal/notify"
 )
 
 // DigestCheckEvery is the §9.5 low-frequency evaluation cadence: the

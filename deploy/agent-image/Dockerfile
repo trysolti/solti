@@ -1,11 +1,11 @@
-# solti reference agent image (solti-oss spec §7.5) — the documented
+# solti reference agent image (trysolti spec §7.5) — the documented
 # default session image when a template omits `image`. Thin by design:
 # the W11 agent harness (which speaks the entire worker plane — §7.2
 # bootstrap, §7.3 tunnel + callbacks, chat.jsonl, workspace sync) runs
 # on the VM, NOT in this container; the container is an ordinary agent
 # (contract ladder tier 1: presets need 0 lines of config).
 #
-# Build:  docker build -t ghcr.io/solti-oss/agent-image:latest deploy/agent-image
+# Build:  docker build -t ghcr.io/trysolti/agent-image:latest deploy/agent-image
 # Pin:    PI_VERSION (default matches the tested pi release).
 
 FROM node:22-bookworm-slim

@@ -14,7 +14,7 @@ import (
 func TestDockerArgsEntrypointOverride(t *testing.T) {
 	args := DockerArgs(ContainerConfig{
 		Name:         "solti-abc123",
-		Image:        "ghcr.io/solti-oss/agent-image:1.5.2",
+		Image:        "ghcr.io/trysolti/agent-image:1.5.2",
 		Entrypoint:   []string{"claude", "-p", "--output-format", "stream-json"},
 		Args:         []string{"--dangerously-skip-permissions"},
 		Env:          []string{"SOLTI_PROMPT=hi", "FOO=bar"},
@@ -25,7 +25,7 @@ func TestDockerArgsEntrypointOverride(t *testing.T) {
 		"-e", "SOLTI_PROMPT=hi", "-e", "FOO=bar",
 		"-v", "/run/solti/workspace:/workspace", "-w", "/workspace",
 		"--entrypoint", "claude",
-		"ghcr.io/solti-oss/agent-image:1.5.2",
+		"ghcr.io/trysolti/agent-image:1.5.2",
 		"-p", "--output-format", "stream-json",
 		"--dangerously-skip-permissions",
 	}, " ")

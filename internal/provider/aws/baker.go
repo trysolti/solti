@@ -1,4 +1,4 @@
-// ImageBaker for AWS (solti-oss spec §7.4): `packer build` against
+// ImageBaker for AWS (trysolti spec §7.4): `packer build` against
 // deploy/packer/aws.pkr.hcl with Host-IAM credentials (ambient env /
 // instance profile / IRSA — no stored keys; SSM Session Manager is the
 // build-VM shell path, no public port 22), and the SSM-parameter stock
@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // Baker implements compute.ImageBaker for AWS.

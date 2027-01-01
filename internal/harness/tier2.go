@@ -1,4 +1,4 @@
-// Tier-2 interactive chat loop (solti-oss §7.5 contract ladder tier 2):
+// Tier-2 interactive chat loop (trysolti §7.5 contract ladder tier 2):
 // the harness steps down from stdio driving and becomes the transport +
 // transcript plane for an in-container Solti chat host. The host (a
 // sibling process INSIDE the session container, shipped in the

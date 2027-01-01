@@ -1,5 +1,5 @@
 // Package compute defines the ComputeProvider and ImageBaker contracts
-// (solti-oss spec §3.2) plus the fixture-grade fakes and per-cloud
+// (trysolti spec §3.2) plus the fixture-grade fakes and per-cloud
 // placeholders used by contract tests and the scheduler. Implementations:
 // internal/provider/gcp (real, ambient ADC), the aws/azure stubs here
 // (error paths only — no AWS/Azure SDK calls in this repo yet).

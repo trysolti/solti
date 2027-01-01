@@ -1,4 +1,4 @@
-// Package broker implements the solti-oss credential broker (§7.6,
+// Package broker implements the trysolti credential broker (§7.6,
 // W13): at dispatch time (bootstrap-bundle assembly) the control plane
 // resolves the run's ${...} secret references, mints per-run scoped
 // credentials from the host-IAM identity, and records what was
@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/secretsbox"
 )
 
 // Broker modes (config broker.mode, §7.6): none = registry/source

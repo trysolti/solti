@@ -1,4 +1,4 @@
-// CronPage — the project's cron agent session views (solti-oss spec §9,
+// CronPage — the project's cron agent session views (trysolti spec §9,
 // W5 deferred note): definitions list with pause/resume/trigger/delete,
 // per-definition runs, and transcript links (the API 302s to a presigned
 // chat.jsonl GET).

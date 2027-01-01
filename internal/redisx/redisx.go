@@ -1,5 +1,5 @@
 // Package redisx is the Redis coordination layer for the solti control
-// plane (solti-oss spec §4, §8, §10.2): distributed locks (SET NX PX,
+// plane (trysolti spec §4, §8, §10.2): distributed locks (SET NX PX,
 // key `lock:{scope}`), cooldowns (SET EX) that prevent provision/
 // teardown thrash, the §4 login token bucket, and the Pub/Sub tunnel
 // bridging transport (§10.2 channel `gw:tunnel:{sessionID}`).

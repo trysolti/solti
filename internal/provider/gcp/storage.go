@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/oauth2/google"
 
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // Storage is the GCS StorageProvider (§3.3): Host-IAM credentials only

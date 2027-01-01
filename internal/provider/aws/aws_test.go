@@ -1,4 +1,4 @@
-// Contract tests for the AWS provider (solti-oss spec §3.2/§3.3/§7.4,
+// Contract tests for the AWS provider (trysolti spec §3.2/§3.3/§7.4,
 // G-PROV: aws exercised via contract tests + the capped live round
 // trip). The httptest fakes verify request SHAPES (spot model, no SSH
 // key material, managed tags, delete-on-termination, form encoding)
@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 const (

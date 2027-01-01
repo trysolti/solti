@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/redisx"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 // gatedBus is a Bus that queues publishes and delivers them only at

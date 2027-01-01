@@ -1,7 +1,7 @@
 package auth
 
 import (
-	coreauth "github.com/solti-oss/solti/internal/auth"
+	coreauth "github.com/trysolti/solti/internal/auth"
 )
 
 // JWT signing/verification lives at module-root internal/auth so the

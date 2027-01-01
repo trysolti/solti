@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/cronsched"
 )
 
 func insertCronDefRow(t *testing.T, store *PGStore, projectID, cron, tz, policy, mode string, due bool) string {

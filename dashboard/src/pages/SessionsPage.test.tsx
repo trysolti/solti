@@ -22,7 +22,7 @@ const session: AgentSession = {
 	id: "sess-1",
 	project_id: "proj-1",
 	state: "running",
-	template: { prompt: "clean up the bucket", image: "ghcr.io/solti-oss/agent-image:latest" },
+	template: { prompt: "clean up the bucket", image: "ghcr.io/trysolti/agent-image:latest" },
 	started_at: "2026-12-22T02:00:00Z",
 	created_at: "2026-12-22T01:59:00Z",
 };

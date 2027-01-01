@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 func TestFixedRegionSpotRouterDefaults(t *testing.T) {

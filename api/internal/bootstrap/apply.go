@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/trysolti/solti/api/internal/auth"
 )
 
 // Status is the outcome of Run (§5.2 semantics).

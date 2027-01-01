@@ -1,4 +1,4 @@
--- Session + VM lifecycle schema (solti-oss spec §6.2, §7, §9.2; W3).
+-- Session + VM lifecycle schema (trysolti spec §6.2, §7, §9.2; W3).
 -- Append-only addition on top of 0001_core_identity (§6.1).
 
 CREATE TABLE agent_sessions (

@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 func TestBundledTableParses(t *testing.T) {

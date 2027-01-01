@@ -13,7 +13,7 @@ Prerequisites: Kubernetes (the chart is tested end-to-end on k3s), Helm 3, and a
 ## Minimal install (smoke stack)
 
 ```bash
-git clone https://github.com/solti-oss/solti
+git clone https://github.com/trysolti/solti
 cd solti
 
 helm install solti ./deploy/helm/solti \

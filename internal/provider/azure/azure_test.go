@@ -1,4 +1,4 @@
-// Contract tests for the Azure provider (solti-oss spec §3.2/§3.3/§7.4,
+// Contract tests for the Azure provider (trysolti spec §3.2/§3.3/§7.4,
 // G-PROV: azure exercised via contract tests, now joined by the capped
 // live e2e (tools/live-e2e-azure.sh) after the deployment SP gained
 // RG-scoped Contributor/Network Contributor on scarcity-e2e-rg).
@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // testCompute wires an ARM fake + AAD fake; the handler receives the

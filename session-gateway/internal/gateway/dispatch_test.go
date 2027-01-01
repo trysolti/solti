@@ -19,7 +19,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	coreauth "github.com/solti-oss/solti/internal/auth"
+	coreauth "github.com/trysolti/solti/internal/auth"
 )
 
 type stubDispatcher struct {

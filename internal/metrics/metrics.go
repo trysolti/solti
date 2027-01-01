@@ -1,5 +1,5 @@
 // Package metrics provides the Prometheus instrumentation shared by all
-// Go services (solti-oss spec §12: /healthz, /readyz, Prometheus /metrics
+// Go services (trysolti spec §12: /healthz, /readyz, Prometheus /metrics
 // on all Go services). Domain metrics cover the session lifecycle,
 // scheduler ticks, VM provisioning and the §7.2/§7.3 VM paths.
 package metrics

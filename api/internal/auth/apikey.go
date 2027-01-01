@@ -9,7 +9,7 @@ import (
 	"regexp"
 )
 
-// sk_ API keys (solti-oss spec §4): sk_<35 chars> secretscarf-random,
+// sk_ API keys (trysolti spec §4): sk_<35 chars> secretscarf-random,
 // stored hashed (SHA-256 in api_keys.key_hash), with the first 11 chars
 // stored in api_keys.prefix for display. `Authorization: Bearer sk_...`
 // on /v1/*. Keys are revocable (api_keys.revoked_at) and scoped to an org

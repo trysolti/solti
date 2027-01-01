@@ -1,4 +1,4 @@
-// Package vmtoken implements the SOLTI_VM_TOKEN lifecycle (solti-oss
+// Package vmtoken implements the SOLTI_VM_TOKEN lifecycle (trysolti
 // spec §7.2): one-time, TTL-bounded (15 min), pre-bound to the agent
 // session, stored hashed (SHA-256 in vm_tokens.token_hash), rotated only
 // while unused, and bound to the OBSERVED provider VM id at first use

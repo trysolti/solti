@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/secretsbox"
 )
 
 func TestValidateInvocationOverride(t *testing.T) {

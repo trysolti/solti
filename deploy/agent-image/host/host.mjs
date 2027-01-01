@@ -1,4 +1,4 @@
-// Solti tier-2 chat host (solti-oss §7.5 contract ladder tier 2) —
+// Solti tier-2 chat host (trysolti §7.5 contract ladder tier 2) —
 // the in-container sibling process the W11/W16 harness routes viewer
 // chat records to. Runs INSIDE the session container (the reference
 // agent image starts it via its SOLTI_TIER2=1 entrypoint convention;

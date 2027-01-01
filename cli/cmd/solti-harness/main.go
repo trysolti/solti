@@ -1,4 +1,4 @@
-// solti-harness — the W11 agent harness binary (solti-oss spec §7.5).
+// solti-harness — the W11 agent harness binary (trysolti spec §7.5).
 // Runs INSIDE the worker VM (shipped in baked and stock images, §7.4):
 // reads the §7.2 bootstrap bundle (written 0600 by soltivm-init), fires
 // the §7.3 outbound callbacks, connects the tunnel WSS, runs the USER's
@@ -15,7 +15,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/solti-oss/solti/internal/harness"
+	"github.com/trysolti/solti/internal/harness"
 )
 
 func main() {

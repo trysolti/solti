@@ -1,6 +1,6 @@
 //go:build integration
 
-// Live S3-compat integration test (solti-oss spec §3.3): the full
+// Live S3-compat integration test (trysolti spec §3.3): the full
 // StorageProvider surface — EnsureWorkspace (SigV4 header auth),
 // presigned PUT/GET round-trip, DeletePrefix — against the bundled
 // object store (rustfs/minio; booted by tools/run-integration.sh,

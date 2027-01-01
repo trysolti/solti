@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# strip-audit.sh — SaaS surface audit (solti-oss spec §1.1, §12; gate G-STRIP).
+# strip-audit.sh — SaaS surface audit (trysolti spec §1.1, §12; gate G-STRIP).
 #
 # Greps the tracked tree for the explicitly stripped v3 SaaS machinery:
 # plans/pricing/subscription, credit grants/ledgers, 402 gates,

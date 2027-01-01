@@ -9,7 +9,7 @@ const config: Config = {
 
   url: "https://docs.solti.run",
   baseUrl: "/",
-  organizationName: "solti-oss",
+  organizationName: "trysolti",
   projectName: "solti",
 
   onBrokenLinks: "throw",
@@ -85,7 +85,7 @@ const config: Config = {
           position: "right",
         },
         {
-          href: "https://github.com/solti-oss/solti",
+          href: "https://github.com/trysolti/solti",
           label: "GitHub",
           position: "right",
         },
@@ -109,7 +109,7 @@ const config: Config = {
         {
           title: "Project",
           items: [
-            { label: "GitHub", href: "https://github.com/solti-oss/solti" },
+            { label: "GitHub", href: "https://github.com/trysolti/solti" },
             { label: "Landing", href: "https://solti.run" },
             {
               label: "API Reference",

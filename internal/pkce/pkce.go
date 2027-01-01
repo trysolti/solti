@@ -1,5 +1,5 @@
 // Package pkce implements the RFC 7636 PKCE primitives shared by
-// solti-api (server-side CLI flow, solti-oss spec §4) and the solti CLI
+// solti-api (server-side CLI flow, trysolti spec §4) and the solti CLI
 // (client-side loopback login). Module-root internal: importable by all
 // components in the monorepo.
 package pkce

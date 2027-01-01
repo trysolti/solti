@@ -1,4 +1,4 @@
-// Package storage defines the StorageProvider contract (solti-oss spec
+// Package storage defines the StorageProvider contract (trysolti spec
 // §3.3). builtin is NOT an implementation here: it is the Compose/Helm
 // bundled MinIO exposed as s3compat (W4 packaging scope).
 package storage

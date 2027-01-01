@@ -14,7 +14,7 @@ func TestLoadBundleSessionSpec(t *testing.T) {
 			"system_prompt":   "be terse",
 			"model":           "gpt-4.1",
 			"model_provider":  "openai",
-			"image":           "ghcr.io/solti-oss/agent-image:1.5.2",
+			"image":           "ghcr.io/trysolti/agent-image:1.5.2",
 			"entrypoint":      []string{"pi"},
 			"args":            []string{"--verbose"},
 			"timeout_seconds": 3600,

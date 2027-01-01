@@ -1,4 +1,4 @@
-{{/* solti Helm chart helpers (solti-oss spec §10.2): names, labels
+{{/* solti Helm chart helpers (trysolti spec §10.2): names, labels
 and image refs. Generated secret material lives ONLY in
 templates/secrets.yaml (lookup-stable generation) — every other
 template consumes it via secretKeyRef. */}}

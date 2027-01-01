@@ -1,5 +1,5 @@
 # solti-session-gateway — worker WSS tunnel + viewer relay + Redis
-# Pub/Sub cross-pod bridge (solti-oss spec §2, §7.3, §10.2).
+# Pub/Sub cross-pod bridge (trysolti spec §2, §7.3, §10.2).
 FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./

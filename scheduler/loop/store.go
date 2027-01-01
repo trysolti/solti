@@ -1,4 +1,4 @@
-// Package loop implements the solti-scheduler tick loop (solti-oss spec
+// Package loop implements the solti-scheduler tick loop (trysolti spec
 // §8): provision / supervise / teardown passes over agent_sessions,
 // the 15-minute no-viewer idle kill, and the hourly orphan reaper.
 // Cron agent sessions (§9) are a tick pass of their own: due
@@ -27,7 +27,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/internal/cost"
+	"github.com/trysolti/solti/internal/cost"
 )
 
 // Session states (§7.1).

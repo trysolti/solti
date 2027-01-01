@@ -1,5 +1,5 @@
 // Solti tier-2 chat protocol — record vocabulary shared by the
-// in-container host and its agent adapters (solti-oss spec §7.5,
+// in-container host and its agent adapters (trysolti spec §7.5,
 // contract ladder tier 2; protocol_version 2).
 //
 // The host process speaks JSONL over stdio with the harness:

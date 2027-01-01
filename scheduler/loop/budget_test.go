@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // --- §9.4 cost math ---

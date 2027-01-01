@@ -24,11 +24,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/internal/broker"
-	"github.com/solti-oss/solti/internal/cronsched"
-	"github.com/solti-oss/solti/internal/provider/storage"
-	"github.com/solti-oss/solti/internal/vmtoken"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/internal/broker"
+	"github.com/trysolti/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/vmtoken"
 )
 
 // callbackTokenTTL bounds the §7.3 callback token issued in the bundle.

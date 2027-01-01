@@ -21,10 +21,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/internal/cronsched"
-	"github.com/solti-oss/solti/internal/provider/s3compat"
-	"github.com/solti-oss/solti/internal/vmtoken"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/provider/s3compat"
+	"github.com/trysolti/solti/internal/vmtoken"
 )
 
 // cronFixture bundles the shared test server + scope ids.

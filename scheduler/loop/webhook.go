@@ -15,7 +15,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/solti-oss/solti/internal/auth"
+	"github.com/trysolti/solti/internal/auth"
 )
 
 // webhookRetries is the §9.1 backoff ladder (1s/10s/60s).

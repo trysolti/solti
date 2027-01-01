@@ -1,4 +1,4 @@
-// `solti cron` — cron agent session management from the CLI (solti-oss
+// `solti cron` — cron agent session management from the CLI (trysolti
 // spec §9.3 REST surface): add/list/show/rm/pause/resume/trigger/runs.
 // Output is human-readable tables; --json prints the raw API shapes.
 package solticli

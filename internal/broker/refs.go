@@ -1,4 +1,4 @@
-// Reference syntax for the credential broker (solti-oss §7.6): template
+// Reference syntax for the credential broker (trysolti §7.6): template
 // env VALUES may carry ${secrets.NAME} (the project registry) and the
 // store-colon extension ${vault:NAME} / ${aws_sm:NAME} / ${gcp_sm:NAME}
 // / ${azure_keyvault:NAME} (external stores). Anything else that looks

@@ -49,9 +49,9 @@ Solti is fully self-hosted: everything above runs in **your** infrastructure, ag
 Split per artifact: the scheduler product (server, harness, CLI,
 dashboard) is **AGPL-3.0**; the client SDKs and the reference agent
 image are **Apache-2.0**; the docs are **CC-BY-4.0**. See
-[NOTICE.md](https://github.com/solti-oss/solti/blob/master/NOTICE.md)
+[NOTICE.md](https://github.com/trysolti/solti/blob/master/NOTICE.md)
 for the full map and the
-[CLA](https://github.com/solti-oss/solti/blob/master/CLA.md) for
+[CLA](https://github.com/trysolti/solti/blob/master/CLA.md) for
 contributing.
 
 ## Next steps

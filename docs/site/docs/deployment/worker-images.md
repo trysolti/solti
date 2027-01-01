@@ -10,7 +10,7 @@ sidebar_position: 4
 
 ## Baked images
 
-`solti bake-image` runs the Packer templates in [`deploy/packer`](https://github.com/solti-oss/solti/tree/main/deploy/packer) (`gcp.pkr.hcl`, `aws.pkr.hcl`, `azure.pkr.hcl`), authenticated with the **host's attached IAM credentials** (no stored cloud keys):
+`solti bake-image` runs the Packer templates in [`deploy/packer`](https://github.com/trysolti/solti/tree/main/deploy/packer) (`gcp.pkr.hcl`, `aws.pkr.hcl`, `azure.pkr.hcl`), authenticated with the **host's attached IAM credentials** (no stored cloud keys):
 
 ```bash
 solti bake-image \
@@ -70,4 +70,4 @@ A Solti-owned **agent harness** (`solti-harness`, §7.5) runs on the worker VM a
 
 ### Reference agent image
 
-[`deploy/agent-image/`](https://github.com/solti-oss/solti/tree/main/deploy/agent-image) ships the documented **default session image**: thin (pinned `pi` + `ENTRYPOINT ["pi"]`). It contains no Solti code — the container is an ordinary agent; the harness parses its stream JSON (tier-1 preset) with measured token usage, and any other image works as tier-0 generic stdio with estimated usage. See the [agent image README](https://github.com/solti-oss/solti/tree/main/deploy/agent-image) for the build and the contract ladder.
+[`deploy/agent-image/`](https://github.com/trysolti/solti/tree/main/deploy/agent-image) ships the documented **default session image**: thin (pinned `pi` + `ENTRYPOINT ["pi"]`). It contains no Solti code — the container is an ordinary agent; the harness parses its stream JSON (tier-1 preset) with measured token usage, and any other image works as tier-0 generic stdio with estimated usage. See the [agent image README](https://github.com/trysolti/solti/tree/main/deploy/agent-image) for the build and the contract ladder.

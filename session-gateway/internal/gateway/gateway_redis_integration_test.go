@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	coreauth "github.com/solti-oss/solti/internal/auth"
-	"github.com/solti-oss/solti/internal/redisx"
+	coreauth "github.com/trysolti/solti/internal/auth"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 func redisBus(t *testing.T) redisx.Bus {

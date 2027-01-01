@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 //go:embed price_table.json

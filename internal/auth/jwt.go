@@ -8,7 +8,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWT contract (solti-oss spec §4): HS256 with SOLTI_JWT_SECRET (the env
+// JWT contract (trysolti spec §4): HS256 with SOLTI_JWT_SECRET (the env
 // var name is carried by config; Helm/Compose generate a secret if unset),
 // 15 minute access tokens, 30 day refresh tokens. VM session-scoped
 // tokens (§7.2/§7.3: callback_token, tunnel join token) share the same

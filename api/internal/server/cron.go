@@ -1,6 +1,6 @@
 package server
 
-// Cron agent session resources (solti-oss spec §9.3) under /v1,
+// Cron agent session resources (trysolti spec §9.3) under /v1,
 // guarded by requireAuth (JWT user or sk_ key, §4) + project scoping:
 // CRUD, pause/resume (enabled), manual trigger, run listing and
 // transcript browsing. The scheduler (§9.2) owns spawn/skip/replace
@@ -19,10 +19,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/cronsched"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // Cron concurrency policies + workspace modes (§9.2).

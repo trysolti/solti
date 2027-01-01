@@ -5,7 +5,7 @@ import { LINKS } from "./Header";
    selects the single cloud; credentials come from host-attached IAM, never
    stored keys). */
 const QUICKSTART = [
-  { kind: "cmd", text: "git clone https://github.com/solti-oss/solti" },
+  { kind: "cmd", text: "git clone https://github.com/trysolti/solti" },
   { kind: "cmd", text: "cd solti/deploy/docker-compose" },
   { kind: "cmd", text: "docker compose up -d --build" },
   { kind: "comment", text: "# single cloud: set SOLTI_DEPLOYMENT_CLOUD=gcp|aws|azure in .env" },

@@ -1,4 +1,4 @@
-# values-ci.yaml — k3d G-PACK proof values (solti-oss spec §10.2/§13):
+# values-ci.yaml — k3d G-PACK proof values (trysolti spec §10.2/§13):
 # built-in mode with locally-built images, short probes, and the
 # no-cloud fake provider. Real deployments use values.yaml defaults
 # (or their own file) — this file is for the harness only.

@@ -1,3 +1,3 @@
-module github.com/solti-oss/solti-sdk-go
+module github.com/trysolti/solti-sdk-go
 
 go 1.27

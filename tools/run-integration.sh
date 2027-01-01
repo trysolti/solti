@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run-integration.sh — bootstrap + server integration tests against a
-# disposable postgres:18 container (solti-oss spec §5/§6; G-BOOT).
+# disposable postgres:18 container (trysolti spec §5/§6; G-BOOT).
 # Boots the container, waits for readiness, runs the integration-tagged
 # Go tests, and ALWAYS cleans the container up (even on test failure).
 

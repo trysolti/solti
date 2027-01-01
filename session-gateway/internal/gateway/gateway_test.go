@@ -17,8 +17,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	coreauth "github.com/solti-oss/solti/internal/auth"
-	"github.com/solti-oss/solti/internal/redisx"
+	coreauth "github.com/trysolti/solti/internal/auth"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 const testSecret = "gateway-test-secret-0123456789ab"

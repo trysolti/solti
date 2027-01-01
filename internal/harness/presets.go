@@ -23,7 +23,7 @@ const (
 // ReferenceAgentImage is the documented default session image (§7.5
 // reference agent image, deploy/agent-image) which pins pi as its
 // ENTRYPOINT. Templates that omit image/entrypoint land here.
-const ReferenceAgentImage = "ghcr.io/solti-oss/agent-image"
+const ReferenceAgentImage = "ghcr.io/trysolti/agent-image"
 
 // DetectPreset resolves the parser preset from the §6.3 invocation
 // override (entrypoint[0] basename wins) or the image name tokens.
@@ -49,9 +49,10 @@ func DetectPreset(image string, entrypoint []string) string {
 	case containsToken(tokens, PresetCodex):
 		return PresetCodex
 	}
-	if image == "" || containsToken(tokens, "solti") {
+	if image == "" || containsToken(tokens, "solti") || containsToken(tokens, "trysolti") {
 		// No image in the template → the documented default (reference
-		// agent image, §7.5) which pins pi; a solti-* image variant too.
+		// agent image, §7.5) which pins pi; a solti-*/trysolti-* image
+		// variant too.
 		return PresetPi
 	}
 	return PresetGeneric

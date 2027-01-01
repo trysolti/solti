@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// CLI flow server side (solti-oss spec §4): /auth/cli/start registers a
+// CLI flow server side (trysolti spec §4): /auth/cli/start registers a
 // pending authorization (state → code_challenge + loopback redirect),
 // the dashboard login approves it, and /auth/cli/token consumes the
 // single-use authorization code together with the code_verifier.

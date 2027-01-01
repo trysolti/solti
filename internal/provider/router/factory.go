@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/solti-oss/solti/internal/config"
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/config"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // FromConfig builds the §3.5 PlacementRouter for the deployment. The

@@ -1,4 +1,4 @@
-// wsprobe — the G-PACK cross-pod bridge probe (solti-oss spec §7.3,
+// wsprobe — the G-PACK cross-pod bridge probe (trysolti spec §7.3,
 // §10.2, §13). A tiny WebSocket client acting as both tunnel endpoints:
 //
 //	wsprobe mint -secret S -typ tunnel_join -sub <session>   → prints a JWT

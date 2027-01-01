@@ -1,6 +1,6 @@
 // Package azure implements the §3.2–3.3 provider contracts for
 // Microsoft Azure over the Azure Resource Manager (ARM) / Blob REST
-// APIs with AMBIENT credentials (solti-oss spec §3, decision B-3):
+// APIs with AMBIENT credentials (trysolti spec §3, decision B-3):
 //
 //   - Managed Identity via IMDS on Azure hosts (169.254.169.254),
 //   - a service principal via the standard AZURE_TENANT_ID /

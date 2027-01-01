@@ -1,4 +1,4 @@
-// SessionsPage — the project's agent sessions (solti-oss spec §7.1):
+// SessionsPage — the project's agent sessions (trysolti spec §7.1):
 // a minimal list (id + live state + prompt snippet) and the "New
 // session" form POSTing the §6.2 template to POST .../agent-sessions.
 
@@ -13,7 +13,7 @@ import {
 
 // referenceImage is the §7.5 reference agent image (deploy/agent-image)
 // — the documented default when a template omits `image`.
-const referenceImage = "ghcr.io/solti-oss/agent-image:latest";
+const referenceImage = "ghcr.io/trysolti/agent-image:latest";
 
 function fmtTime(iso?: string): string {
 	if (!iso) return "—";

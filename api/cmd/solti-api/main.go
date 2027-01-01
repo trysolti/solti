@@ -1,5 +1,5 @@
 // solti-api — REST API, built-in auth, first-boot bootstrap, provider
-// orchestration (solti-oss spec §2). Startup order (§5): config → DB →
+// orchestration (trysolti spec §2). Startup order (§5): config → DB →
 // migrations → bootstrap → listen.
 package main
 
@@ -15,17 +15,17 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/api/internal/bootstrap"
-	"github.com/solti-oss/solti/api/internal/server"
-	"github.com/solti-oss/solti/internal/broker"
-	"github.com/solti-oss/solti/internal/config"
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/db"
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/provider"
-	"github.com/solti-oss/solti/internal/redisx"
-	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/api/internal/bootstrap"
+	"github.com/trysolti/solti/api/internal/server"
+	"github.com/trysolti/solti/internal/broker"
+	"github.com/trysolti/solti/internal/config"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/db"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/provider"
+	"github.com/trysolti/solti/internal/redisx"
+	"github.com/trysolti/solti/internal/secretsbox"
 )
 
 func main() {

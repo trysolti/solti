@@ -1,6 +1,6 @@
 package server
 
-// Agent-session resource endpoints (solti-oss spec §7.1) under /v1,
+// Agent-session resource endpoints (trysolti spec §7.1) under /v1,
 // guarded by requireAuth (JWT user or sk_ key, §4/§9.3 pattern). The
 // scheduler (§8) picks up `scheduled` sessions; VM lifecycle state lives
 // in agent_sessions.vm.
@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/solti-oss/solti/internal/broker"
-	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/broker"
+	"github.com/trysolti/solti/internal/secretsbox"
 )
 
 // agentSessionTemplate mirrors the §6.2 template jsonb contract:

@@ -1,5 +1,5 @@
 // webhooksink — the G-CRON harness's completion-webhook receiver
-// (solti-oss spec §9.1, §13): captures POSTed webhook bodies + the
+// (trysolti spec §9.1, §13): captures POSTed webhook bodies + the
 // signature header so the harness can verify the §9.1 HMAC and payload
 // shape. Endpoints:
 //

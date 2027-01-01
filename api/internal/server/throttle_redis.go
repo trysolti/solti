@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/solti-oss/solti/internal/redisx"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 // redisThrottle is the §4 production LoginThrottle: the Redis token

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# live-e2e-gcp.sh — bounded authorized live e2e (solti-oss spec §7.2/§8,
+# live-e2e-gcp.sh — bounded authorized live e2e (trysolti spec §7.2/§8,
 # gate G-PROV-lite): provisions ONE real GCP spot VM (e2-micro, stock
 # ubuntu-2404-lts, us-central1), verifies the §7.2 one-time token
 # bootstrap + §7.3 start callback reach a locally-run API through a

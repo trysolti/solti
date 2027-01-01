@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/config"
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/config"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 func awsConfig(region string) *config.Config {

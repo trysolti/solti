@@ -1,13 +1,13 @@
 # Solti reference agent image
 
-The **reference agent image** (`ghcr.io/solti-oss/agent-image`) is the documented default session image when a session template omits `image` (spec §7.5). It is deliberately thin: a pinned [`pi`](https://github.com/earendil-works/pi-coding-agent) install with sane entrypoint defaults.
+The **reference agent image** (`ghcr.io/trysolti/agent-image`) is the documented default session image when a session template omits `image` (spec §7.5). It is deliberately thin: a pinned [`pi`](https://github.com/earendil-works/pi-coding-agent) install with sane entrypoint defaults.
 
 The **agent harness** (`solti-harness`, W11 §7.5) is *not* in this image — it runs on the worker VM (shipped in baked images and installable on stock via cloud-init). The container is an ordinary agent process: the harness runs it as its child, delivers the prompt via **stdin AND `SOLTI_PROMPT`**, streams stdout to the live viewer and `chat.jsonl`, and parses the agent's stream JSON (presets need **0 lines of config**).
 
 ## Build
 
 ```bash
-docker build -t ghcr.io/solti-oss/agent-image:latest deploy/agent-image
+docker build -t ghcr.io/trysolti/agent-image:latest deploy/agent-image
 ```
 
 | Arg | Default | Meaning |

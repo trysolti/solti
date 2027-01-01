@@ -1,4 +1,4 @@
-# solti worker image — GCP (solti-oss spec §7.4, decision B-3)
+# solti worker image — GCP (trysolti spec §7.4, decision B-3)
 #
 # `solti bake-image --cloud gcp` runs this template with packer using
 # HOST-IAM credentials (ambient ADC — gcloud user or attached service

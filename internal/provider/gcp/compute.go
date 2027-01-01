@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/oauth2/google"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // API endpoints (override-able for httptest contract tests).

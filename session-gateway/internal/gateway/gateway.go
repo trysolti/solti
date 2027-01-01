@@ -1,5 +1,5 @@
 // Package gateway implements the solti-session-gateway surface
-// (solti-oss spec §7.3, §10.2): the outbound-only worker tunnel
+// (trysolti spec §7.3, §10.2): the outbound-only worker tunnel
 // (GET /tunnel, Bearer tunnel_join token from the §7.2 bootstrap
 // bundle), the live human viewer relay (GET /view, Bearer access JWT),
 // viewer counting feeding the §8 idle-kill semantics (control frames
@@ -50,9 +50,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	coreauth "github.com/solti-oss/solti/internal/auth"
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/redisx"
+	coreauth "github.com/trysolti/solti/internal/auth"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 // Tunnel / view WS paths (§7.3).

@@ -1,4 +1,4 @@
-// Cron agent sessions (solti-oss spec §9): the tick pass that claims
+// Cron agent sessions (trysolti spec §9): the tick pass that claims
 // due definitions, evaluates the concurrency policy, spawns linked
 // agent sessions, and the terminal-side wiring that mirrors run rows,
 // syncs the workspace (§7.1) and fires the completion webhook.
@@ -12,9 +12,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/cronsched"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // cronReparseDelay parks a definition whose cron expression stopped

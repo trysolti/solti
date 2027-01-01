@@ -1,5 +1,5 @@
 # solti-scheduler — session dispatch, cron ticks, idle-kill, teardown
-# (solti-oss spec §2, §8).
+# (trysolti spec §2, §8).
 FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./

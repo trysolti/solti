@@ -11,7 +11,7 @@ A **cron agent session** pairs a timezone-aware cron expression with a session t
 ## 1. Install the CLI and log in
 
 ```bash
-go install github.com/solti-oss/solti/cli/cmd/solti@latest
+go install github.com/trysolti/solti/cli/cmd/solti@latest
 
 export SOLTI_API_URL=http://localhost:8080   # your deployment's API URL
 solti login

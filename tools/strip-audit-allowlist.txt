@@ -1,4 +1,4 @@
-# strip-audit allowlist — solti-oss spec §1.1 (gate G-STRIP)
+# strip-audit allowlist — trysolti spec §1.1 (gate G-STRIP)
 #
 # Every line = a banned-symbol occurrence that is *accepted for now*,
 # pending W3 removal. Format (tab-separated):

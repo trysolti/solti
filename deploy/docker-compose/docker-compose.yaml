@@ -1,7 +1,7 @@
-# Single-node docker-compose stack (solti-oss spec §10.1, decision B-4).
+# Single-node docker-compose stack (trysolti spec §10.1, decision B-4).
 #
 # Everything is built from the repo Dockerfiles (multi-stage Go builds +
-# dashboard static build); repoint `image:` at ghcr.io/solti-oss/* for a
+# dashboard static build); repoint `image:` at ghcr.io/trysolti/* for a
 # pull-only install. Secrets default to documented dev values via
 # `${VAR:-default}` — copy .env.example to .env to override (real
 # deployments MUST rotate every secret). Single cloud (decision B-3):
@@ -19,7 +19,7 @@ services:
     build:
       context: ../..
       dockerfile: api/Dockerfile
-    image: ghcr.io/solti-oss/solti-api:local # build wins locally
+    image: ghcr.io/trysolti/solti-api:local # build wins locally
     restart: unless-stopped
     environment:
       SOLTI_DATABASE_URL: postgres://solti:${POSTGRES_PASSWORD:-solti-dev-password}@postgres:5432/solti?sslmode=disable
@@ -82,7 +82,7 @@ services:
     build:
       context: ../..
       dockerfile: scheduler/Dockerfile
-    image: ghcr.io/solti-oss/solti-scheduler:local
+    image: ghcr.io/trysolti/solti-scheduler:local
     restart: unless-stopped
     deploy:
       replicas: 1 # §10.1 rule (multi-replica is the Helm HPA story)
@@ -125,7 +125,7 @@ services:
     build:
       context: ../..
       dockerfile: session-gateway/Dockerfile
-    image: ghcr.io/solti-oss/solti-session-gateway:local
+    image: ghcr.io/trysolti/solti-session-gateway:local
     restart: unless-stopped
     environment:
       SOLTI_GATEWAY_LISTEN: :8090
@@ -150,7 +150,7 @@ services:
     build:
       context: ../..
       dockerfile: dashboard/Dockerfile
-    image: ghcr.io/solti-oss/solti-dashboard:local
+    image: ghcr.io/trysolti/solti-dashboard:local
     restart: unless-stopped
     ports:
       - "${SOLTI_DASHBOARD_PORT:-8080}:80" # single origin: SPA + api + ws

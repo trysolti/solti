@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/secretsbox"
 )
 
 // fakeRegistry is a RegistryStore whose values are pre-sealed (§12); it

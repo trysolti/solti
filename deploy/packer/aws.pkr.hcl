@@ -1,4 +1,4 @@
-# solti worker image — AWS (solti-oss spec §7.4, decision B-3).
+# solti worker image — AWS (trysolti spec §7.4, decision B-3).
 #
 # Runs with the host ambient credentials (instance profile / IRSA / env
 # — no stored keys). Session Manager (SSM) is the build-VM shell path:

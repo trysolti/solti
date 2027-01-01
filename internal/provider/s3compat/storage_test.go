@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 func newTestStorage(t *testing.T, endpoint string) *Storage {

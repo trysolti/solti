@@ -8,8 +8,8 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/redisx"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 // §8 multi-replica coordination: cooldowns and locks release (or skip)

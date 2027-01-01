@@ -1,4 +1,4 @@
-// API client for solti-api (solti-oss spec §4/§5.3). Same-origin calls —
+// API client for solti-api (trysolti spec §4/§5.3). Same-origin calls —
 // the dashboard is served behind the same host as the API in compose/
 // helm (nginx proxy, §10.1); the Vite dev server proxies /v1 and /auth.
 

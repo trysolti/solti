@@ -1,4 +1,4 @@
-// Package router implements the PlacementRouter contract (solti-oss spec
+// Package router implements the PlacementRouter contract (trysolti spec
 // §3.5): the default FixedRegionSpotRouter and the optional
 // ScarcityIntraCloudRouter (Standalone Scarcity REST API). Hard
 // constraint: routing is strictly intra-cloud — zero cross-cloud, ever
@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // PlacementRequest is the routing input (§3.5).

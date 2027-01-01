@@ -6,14 +6,14 @@ sidebar_position: 2
 
 # CLI (`solti`)
 
-The `solti` CLI (Go, module `github.com/solti-oss/solti`) covers login, cron agent session management, and worker-image baking. Check the installed version with `solti version`.
+The `solti` CLI (Go, module `github.com/trysolti/solti`) covers login, cron agent session management, and worker-image baking. Check the installed version with `solti version`.
 
 ## Install
 
 From source (Go ≥ 1.27):
 
 ```bash
-go install github.com/solti-oss/solti/cli/cmd/solti@latest
+go install github.com/trysolti/solti/cli/cmd/solti@latest
 ```
 
 Prebuilt binaries and package-manager taps are pending the first release; there is no Homebrew/npm formula today.

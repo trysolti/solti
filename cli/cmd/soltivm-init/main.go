@@ -1,4 +1,4 @@
-// soltivm-init — the worker VM bootstrap binary (solti-oss spec §2, §7.2).
+// soltivm-init — the worker VM bootstrap binary (trysolti spec §2, §7.2).
 // Runs INSIDE the worker VM: reads the §7.2 payload from the environment
 // (SOLTI_API_URL, SOLTI_VM_TOKEN, SOLTI_REGION_HINT — delivered via
 // cloud user-data/metadata ONLY, never SSH), performs the ONE-TIME HTTPS

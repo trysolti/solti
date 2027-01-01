@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/solti-oss/solti/internal/pkce"
+	"github.com/trysolti/solti/internal/pkce"
 )
 
 // fakeAPIState is a minimal server-side PKCE store for the fake API:

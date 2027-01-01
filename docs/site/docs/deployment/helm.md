@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # Helm reference
 
-Source: [`deploy/helm/solti`](https://github.com/solti-oss/solti/tree/main/deploy/helm/solti) (chart `solti`, `version: 0.1.0`, `appVersion: 0.1.0`). Install steps are in [Install with Helm](../getting-started/helm); values below mirror `values.yaml`.
+Source: [`deploy/helm/solti`](https://github.com/trysolti/solti/tree/main/deploy/helm/solti) (chart `solti`, `version: 0.1.0`, `appVersion: 0.1.0`). Install steps are in [Install with Helm](../getting-started/helm); values below mirror `values.yaml`.
 
 ## Deployment block
 
@@ -94,7 +94,7 @@ components:
 
 HPAs: `api` 1→5, `scheduler` 1→3, `session-gateway` 1→5 (CPU 70%, custom tunnel-count metric optional). Scheduler replicas are safe by construction: `FOR UPDATE SKIP LOCKED` claiming + Redis locks/cooldowns.
 
-Images: `images.registry: ghcr.io/solti-oss`, `images.tag` (defaults to `.Chart.AppVersion`), `images.pullPolicy: IfNotPresent`.
+Images: `images.registry: ghcr.io/trysolti`, `images.tag` (defaults to `.Chart.AppVersion`), `images.pullPolicy: IfNotPresent`.
 
 Scheduler tuning: `scheduler.tick: 5s`.
 

@@ -1,4 +1,4 @@
-// Package auth implements solti's built-in authentication (solti-oss spec
+// Package auth implements solti's built-in authentication (trysolti spec
 // §4, decision B-2): argon2id email/password, hashed sk_ API keys, HS256
 // JWT access/refresh tokens, and the CLI PKCE loopback flow. The external
 // v3 auth container is gone in v4; this package replaces it in-process.
@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/solti-oss/solti/internal/pkce"
+	"github.com/trysolti/solti/internal/pkce"
 )
 
 // reader is the salt entropy source (overridden by tests).

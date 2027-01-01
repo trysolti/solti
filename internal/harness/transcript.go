@@ -1,4 +1,4 @@
-// Package harness implements the W11 agent harness (solti-oss §7.5): a
+// Package harness implements the W11 agent harness (trysolti §7.5): a
 // Solti-owned process on the worker VM that speaks the entire worker
 // plane — §7.2 bootstrap-bundle consumption, §7.3 outbound-only tunnel
 // WSS + solti:dispatch control frames, /internal/vm/* callbacks,

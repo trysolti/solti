@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/provider/router"
-	"github.com/solti-oss/solti/internal/vmtoken"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/router"
+	"github.com/trysolti/solti/internal/vmtoken"
 )
 
 type memStore struct {

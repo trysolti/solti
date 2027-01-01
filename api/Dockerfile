@@ -1,5 +1,5 @@
 # solti-api — REST API, built-in auth, bootstrap, provider orchestration
-# (solti-oss spec §2, §10.1: compose/helm build from these Dockerfiles).
+# (trysolti spec §2, §10.1: compose/helm build from these Dockerfiles).
 # Multi-stage Go build; the binary embeds the SQL migrations.
 FROM golang:1.27-alpine AS build
 WORKDIR /src

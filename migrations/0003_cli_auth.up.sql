@@ -1,4 +1,4 @@
--- CLI PKCE flow persistence (solti-oss spec §4): pending authorizations
+-- CLI PKCE flow persistence (trysolti spec §4): pending authorizations
 -- (state → code_challenge + loopback redirect) and single-use
 -- authorization codes, shared across API replicas. The in-memory store
 -- remains for tests; this is the production backing.

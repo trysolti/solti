@@ -1,5 +1,5 @@
 // Package solti is the Go client SDK for the Solti Scheduler API
-// (solti-oss spec §2). It is versioned and released independently of the
+// (trysolti spec §2). It is versioned and released independently of the
 // monorepo core; the W2 skeleton carries the client shell. Full
 // endpoint coverage (agent sessions, cron sessions) lands with the SDK
 // workstream.

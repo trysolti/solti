@@ -3,7 +3,7 @@ import { ThemeToggle } from "./ThemeToggle";
 export const LINKS = {
   docs: "https://docs.solti.run",
   apiReference: "https://api.docs.solti.run",
-  github: "https://github.com/solti-oss/solti",
+  github: "https://github.com/trysolti/solti",
   scarcity: "https://scarcity.solti.run",
   company: "https://solti.company",
 } as const;

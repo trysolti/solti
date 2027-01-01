@@ -1,6 +1,6 @@
 package cost
 
-// Shared §9.4 spend aggregation (solti-oss spec): the month-to-date
+// Shared §9.4 spend aggregation (trysolti spec): the month-to-date
 // spend math used BOTH by the scheduler's monthly-cap check and by the
 // API's GET .../cron-agent-sessions/{id}/spend endpoint (§9.3). One
 // implementation, two consumers — the endpoint aggregates exactly what

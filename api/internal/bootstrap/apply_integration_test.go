@@ -1,6 +1,6 @@
 //go:build integration
 
-// Bootstrap integration tests (solti-oss spec §5.2) against a real
+// Bootstrap integration tests (trysolti spec §5.2) against a real
 // Postgres. Run via `make test-integration`, which boots a disposable
 // postgres:18 container, points SOLTI_TEST_BOOTSTRAP_DSN at it, and
 // cleans the container up afterwards. Unit test runs skip this file.
@@ -17,7 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/internal/db"
+	"github.com/trysolti/solti/internal/db"
 )
 
 // verifyHash checks a stored SHA-256 digest against a clear token.

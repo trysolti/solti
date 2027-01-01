@@ -16,8 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/internal/cronsched"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/internal/cronsched"
 )
 
 // tunnelDispatchRequest is the gateway's lookup body.

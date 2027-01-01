@@ -1,4 +1,4 @@
-// App — the solti-dashboard shell (solti-oss spec §2, §5.3).
+// App — the solti-dashboard shell (trysolti spec §2, §5.3).
 // Routes: / and /orgs run through SummaryRoute (the 1-org/1-project
 // auto-redirect guard); deep links to /org/:orgId/project/:projectId
 // render directly and are never redirected.

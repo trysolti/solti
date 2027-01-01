@@ -1,4 +1,4 @@
-# solti Helm chart values (solti-oss spec §10.2). Every built-in
+# solti Helm chart values (trysolti spec §10.2). Every built-in
 # stateful service (postgres/redis/objectstore/registry2) has an
 # `external` switch — the existingCloudServices mode (decision B-4).
 
@@ -116,7 +116,7 @@ components:
 
 # --- images ---
 images:
-  registry: ghcr.io/solti-oss
+  registry: ghcr.io/trysolti
   tag: "" # defaults to .Chart.AppVersion
   pullPolicy: IfNotPresent
 

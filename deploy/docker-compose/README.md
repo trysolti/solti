@@ -1,4 +1,4 @@
-# Single-node docker-compose stack (solti-oss spec §10.1, G-BOOT)
+# Single-node docker-compose stack (trysolti spec §10.1, G-BOOT)
 
 ```
 docker compose up -d --build       # from deploy/docker-compose/

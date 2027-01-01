@@ -1,4 +1,4 @@
-// Azure Blob Storage StorageProvider (solti-oss spec §3.3 "azblob"):
+// Azure Blob Storage StorageProvider (trysolti spec §3.3 "azblob"):
 // control-plane calls (container create, list, delete) authenticate
 // with the ambient AAD token; the presigned URL contract (§3.3
 // PresignPut/PresignGet) is honored with USER-DELEGATION SAS — the only
@@ -25,8 +25,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // SAS signing version (matches the string-to-sign field set below).

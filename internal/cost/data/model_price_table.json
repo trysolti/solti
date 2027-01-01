@@ -1,5 +1,5 @@
 {
-  "source": "Approximate public vendor list prices (openai.com, anthropic.com, ai.google.dev, deepseek.com, x.ai, mistral.ai, openrouter.ai), snapshot 2025-12; USD per 1M tokens; estimation-only input to budget guardrails (solti-oss spec §11, §9.4) — never billing",
+  "source": "Approximate public vendor list prices (openai.com, anthropic.com, ai.google.dev, deepseek.com, x.ai, mistral.ai, openrouter.ai), snapshot 2025-12; USD per 1M tokens; estimation-only input to budget guardrails (trysolti spec §11, §9.4) — never billing",
   "models": {
     "openai/gpt-4o": { "input": 2.5, "output": 10.0, "cache_read": 1.25 },
     "openai/gpt-4o-mini": { "input": 0.15, "output": 0.6, "cache_read": 0.075 },

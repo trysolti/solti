@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/provider/registry"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/registry"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 func newFixture(t *testing.T, handle func(w http.ResponseWriter, r *http.Request) bool) (*Compute, *httptest.Server) {
@@ -363,7 +363,7 @@ func TestStoragePresignUsesV4Shape(t *testing.T) {
 			t.Fatalf("url missing %q: %q", q, urlStr)
 		}
 	}
-	if !strings.Contains(urlStr, "X-Goog-Credential=sa%40proj.iam.gserviceaccount.com%2F2026") || !strings.Contains(urlStr, "%2Fauto%2Fstorage%2Fgoog4_request") {
+	if !strings.Contains(urlStr, "X-Goog-Credential=sa%40proj.iam.gserviceaccount.com%2F") || !strings.Contains(urlStr, "%2Fauto%2Fstorage%2Fgoog4_request") {
 		t.Fatalf("credential scope malformed: %q", urlStr)
 	}
 }

@@ -1,5 +1,5 @@
 // solti-session-gateway — outbound-only worker tunnel (WSS) + live
-// human viewer relay with Redis Pub/Sub cross-pod bridging (solti-oss
+// human viewer relay with Redis Pub/Sub cross-pod bridging (trysolti
 // spec §2, §7.3, §10.2). See session-gateway/internal/gateway for the
 // wire protocol.
 package main
@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/redisx"
-	"github.com/solti-oss/solti/session-gateway/internal/gateway"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/redisx"
+	"github.com/trysolti/solti/session-gateway/internal/gateway"
 )
 
 func main() {

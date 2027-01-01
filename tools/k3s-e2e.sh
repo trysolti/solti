@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# k3s-e2e.sh — the §13 G-PACK + G-CRON acceptance harness (solti-oss
+# k3s-e2e.sh — the §13 G-PACK + G-CRON acceptance harness (trysolti
 # spec §10.2, §13):
 #
 #   1. k3d cluster (k3s-in-docker; local-only, no cloud mutations)

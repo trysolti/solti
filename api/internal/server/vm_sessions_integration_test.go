@@ -16,9 +16,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/internal/secretsbox"
-	"github.com/solti-oss/solti/internal/vmtoken"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/vmtoken"
 )
 
 // mustSealer builds the test sealer (§12).

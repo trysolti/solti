@@ -17,9 +17,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/api/internal/bootstrap"
-	"github.com/solti-oss/solti/internal/db"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/api/internal/bootstrap"
+	"github.com/trysolti/solti/internal/db"
 )
 
 // applyBootstrapFixture runs the §5 declarative bootstrap env fixture

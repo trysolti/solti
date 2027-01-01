@@ -1,4 +1,4 @@
--- Run digests & notifications (solti-oss spec §9.5; W14). Append-only
+-- Run digests & notifications (trysolti spec §9.5; W14). Append-only
 -- addition on top of 0005_credential_broker (§6.1).
 
 -- Run summary artifact (§9.5): written by the scheduler at the run's

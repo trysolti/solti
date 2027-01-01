@@ -15,14 +15,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/api/internal/auth"
-	"github.com/solti-oss/solti/internal/broker"
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/provider/registry"
-	"github.com/solti-oss/solti/internal/provider/storage"
-	"github.com/solti-oss/solti/internal/secretsbox"
-	"github.com/solti-oss/solti/internal/vmtoken"
+	"github.com/trysolti/solti/api/internal/auth"
+	"github.com/trysolti/solti/internal/broker"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/provider/registry"
+	"github.com/trysolti/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/vmtoken"
 )
 
 // Server is the solti-api HTTP surface: auth (§4), the /v1 resource

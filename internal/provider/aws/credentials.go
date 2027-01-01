@@ -1,6 +1,6 @@
 // Package aws implements the §3.2–3.3 provider contracts for Amazon Web
 // Services over the EC2 (Query protocol) / SSM / S3 REST APIs with
-// AMBIENT credentials (solti-oss spec §3, decision B-3): instance
+// AMBIENT credentials (trysolti spec §3, decision B-3): instance
 // profile or IRSA on hosts/clusters, the standard env vars and shared
 // config files for operator runs. No stored cloud keys anywhere — the
 // chain resolves what the host already has, in this order:

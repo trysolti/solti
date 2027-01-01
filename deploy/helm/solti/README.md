@@ -1,4 +1,4 @@
-# solti Helm chart (solti-oss spec §10.2, decision B-4)
+# solti Helm chart (trysolti spec §10.2, decision B-4)
 
 Single chart shipping the full §2 topology: api / scheduler /
 session-gateway / dashboard + built-in **Postgres 18 / Redis /

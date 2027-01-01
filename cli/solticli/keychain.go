@@ -1,4 +1,4 @@
-// OS keychain secret storage for the solti CLI credentials (solti-oss
+// OS keychain secret storage for the solti CLI credentials (trysolti
 // spec §4: "credentials in the OS keychain"). Backends:
 //
 //   - macOS: `security` (Keychain Services generic passwords),

@@ -1,4 +1,4 @@
-// Package registry defines the RegistryProvider contract (solti-oss spec
+// Package registry defines the RegistryProvider contract (trysolti spec
 // §3.4). builtin is NOT an implementation here: it is the Compose/Helm
 // bundled registry:2 exposed as oci (W4 packaging scope).
 package registry

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/registry"
+	"github.com/trysolti/solti/internal/provider/registry"
 )
 
 // PullNamespace is the repo namespace under the API's /v2/ pull path.

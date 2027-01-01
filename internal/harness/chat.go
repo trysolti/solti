@@ -1,4 +1,4 @@
-// Tier-2 chat protocol (solti-oss §7.5 contract ladder, tier 2; W11-W15
+// Tier-2 chat protocol (trysolti §7.5 contract ladder, tier 2; W11-W15
 // program §5 item 7): the record vocabulary spoken END-TO-END between the
 // dashboard viewer and the in-container tier-2 chat host, carried as §7.3
 // tunnel payload frames (one JSON object per WS text frame). The harness

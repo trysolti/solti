@@ -1,5 +1,5 @@
 // Package notify delivers run digests and the daily project digest to
-// the deployment's notification channels (solti-oss spec §9.5, W14):
+// the deployment's notification channels (trysolti spec §9.5, W14):
 // Slack incoming webhook, Discord webhook, and SMTP (deployment config,
 // §3.1 notifications.smtp). The generic HMAC webhook channel is the
 // scheduler's existing §9.1 delivery (scheduler/loop) and is NOT

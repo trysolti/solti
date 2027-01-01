@@ -1,5 +1,5 @@
 // Package solticli implements the solti CLI client library: the PKCE
-// loopback login flow against solti-api (solti-oss spec §4) and the
+// loopback login flow against solti-api (trysolti spec §4) and the
 // credential file store. `solti bake-image` and session/cron management
 // arrive with W3/W5; this package carries the login contract now.
 //
@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/pkce"
+	"github.com/trysolti/solti/internal/pkce"
 )
 
 // CallbackPath is the fixed loopback callback path.

@@ -1,6 +1,6 @@
 // Package migrations holds the embedded SQL migration files for solti-api.
 //
-// Contract (solti-oss spec §6.1): plain SQL files named
+// Contract (trysolti spec §6.1): plain SQL files named
 // NNNN_name.up.sql / NNNN_name.down.sql, embedded into the solti-api binary
 // via embed.FS and applied automatically at API startup under
 // pg_advisory_lock(0x504F54) ("SOTL"); schema_migrations(version, applied_at)

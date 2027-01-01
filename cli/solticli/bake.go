@@ -1,6 +1,6 @@
 package solticli
 
-// `solti bake-image` (solti-oss spec §7.4): a 1-command Packer bake
+// `solti bake-image` (trysolti spec §7.4): a 1-command Packer bake
 // running deploy/packer/<cloud>.pkr.hcl with Host-IAM credentials (the
 // ambient ADC / instance-profile / managed-identity environment — no
 // stored cloud keys), producing image family solti-worker-<semver> in
@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/config"
-	"github.com/solti-oss/solti/internal/provider"
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/config"
+	"github.com/trysolti/solti/internal/provider"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // BakeImageOptions is the parsed `solti bake-image` invocation.

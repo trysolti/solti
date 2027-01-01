@@ -1,5 +1,5 @@
 // Package db provides the solti-api Postgres connection and the embedded
-// migration runner (solti-oss spec §6.1).
+// migration runner (trysolti spec §6.1).
 package db
 
 import (
@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/migrations"
+	"github.com/trysolti/solti/migrations"
 )
 
 // advisoryLockKey is pg_advisory_lock(0x504F54) — the four ASCII bytes

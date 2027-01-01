@@ -133,7 +133,7 @@ func newTier2Bundle(t *testing.T, apiURL, wsURL, tier string) string {
 	bundle := map[string]any{
 		"session": map[string]any{
 			"prompt":          "start the work",
-			"image":           "ghcr.io/solti-oss/agent-image:latest",
+			"image":           "ghcr.io/trysolti/agent-image:latest",
 			"tier":            tier,
 			"model":           "openai/gpt-4.1",
 			"timeout_seconds": 120,

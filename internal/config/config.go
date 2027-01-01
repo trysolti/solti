@@ -1,5 +1,5 @@
 // Package config loads the solti control-plane runtime configuration
-// (solti-oss spec §3.1): a YAML file (--config /etc/solti/config.yaml),
+// (trysolti spec §3.1): a YAML file (--config /etc/solti/config.yaml),
 // every key overridable by env `SOLTI_` + upper-snake path (e.g.
 // SOLTI_DEPLOYMENT_CLOUD → deployment.cloud).
 //

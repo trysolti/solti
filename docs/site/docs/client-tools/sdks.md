@@ -1,6 +1,6 @@
 ---
 title: "SDKs"
-description: "Go SDK (github.com/solti-oss/solti-sdk-go); TypeScript and Python SDKs are not yet implemented."
+description: "Go SDK (github.com/trysolti/solti-sdk-go); TypeScript and Python SDKs are not yet implemented."
 sidebar_position: 3
 ---
 
@@ -10,16 +10,16 @@ The monorepo ships client SDKs under `sdks/`. They are versioned and released in
 
 ## Go
 
-Module: **`github.com/solti-oss/solti-sdk-go`** (package `solti`).
+Module: **`github.com/trysolti/solti-sdk-go`** (package `solti`).
 
 ```bash
-go get github.com/solti-oss/solti-sdk-go
+go get github.com/trysolti/solti-sdk-go
 ```
 
 ```go
 package main
 
-import "github.com/solti-oss/solti-sdk-go/solti"
+import "github.com/trysolti/solti-sdk-go/solti"
 
 func main() {
     client, err := solti.New("https://solti.example.com")

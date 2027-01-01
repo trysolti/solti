@@ -1,4 +1,4 @@
--- Credential broker (solti-oss spec §7.6; W13). Append-only addition on
+-- Credential broker (trysolti spec §7.6; W13). Append-only addition on
 -- top of 0004_budget_guardrails (§6.1).
 
 -- Project secret registry: values are stored SEALED (secretsbox

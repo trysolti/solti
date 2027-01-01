@@ -1,6 +1,6 @@
 //go:build integration
 
-// PGCLIAuthStore integration tests (solti-oss spec §4 CLI PKCE flow):
+// PGCLIAuthStore integration tests (trysolti spec §4 CLI PKCE flow):
 // full start → approve → exchange against real Postgres, single-use
 // replay rejection, PKCE mismatch, TTL expiry, and a two-replica
 // simulation (separate store instances sharing the pool).
@@ -15,7 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/internal/db"
+	"github.com/trysolti/solti/internal/db"
 )
 
 func cliTestPool(t *testing.T) *pgxpool.Pool {

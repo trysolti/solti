@@ -1,4 +1,4 @@
-// solti — the Solti CLI (solti-oss spec §2, §4). W2 ships `solti login`
+// solti — the Solti CLI (trysolti spec §2, §4). W2 ships `solti login`
 // (PKCE loopback) and `solti version`; session/cron management and
 // `solti bake-image` arrive with W3/W5.
 package main
@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/solti-oss/solti/cli/solticli"
+	"github.com/trysolti/solti/cli/solticli"
 )
 
 const version = "0.1.0-dev"

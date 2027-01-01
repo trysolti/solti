@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/notify"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/notify"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // fixtureTranscript is a chat.jsonl v2 transcript with user text,

@@ -1,4 +1,4 @@
--- Budget guardrails (solti-oss spec §9.2, §9.4; W12). Append-only
+-- Budget guardrails (trysolti spec §9.2, §9.4; W12). Append-only
 -- addition on top of 0002_sessions_and_vm (§6.1).
 
 -- Cumulative usage the harness reports on turn boundaries (§7.5

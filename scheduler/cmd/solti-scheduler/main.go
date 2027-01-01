@@ -1,5 +1,5 @@
 // solti-scheduler — session dispatch, cron agent session ticks,
-// idle-kill, teardown (solti-oss spec §2, §8, §9). The tick loop
+// idle-kill, teardown (trysolti spec §2, §8, §9). The tick loop
 // (§8: provision / supervise / cron / idle-kill / orphan reaper) runs
 // against the single-cloud provider layer (§3.2–3.5); the Redis
 // coordination layer (§8 locks/cooldowns via SOLTI_REDIS_ADDR) makes it
@@ -20,16 +20,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/solti-oss/solti/internal/config"
-	"github.com/solti-oss/solti/internal/cost"
-	"github.com/solti-oss/solti/internal/db"
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/notify"
-	"github.com/solti-oss/solti/internal/provider"
-	"github.com/solti-oss/solti/internal/redisx"
-	"github.com/solti-oss/solti/internal/secretsbox"
-	"github.com/solti-oss/solti/internal/vmtoken"
-	"github.com/solti-oss/solti/scheduler/loop"
+	"github.com/trysolti/solti/internal/config"
+	"github.com/trysolti/solti/internal/cost"
+	"github.com/trysolti/solti/internal/db"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/notify"
+	"github.com/trysolti/solti/internal/provider"
+	"github.com/trysolti/solti/internal/redisx"
+	"github.com/trysolti/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/vmtoken"
+	"github.com/trysolti/solti/scheduler/loop"
 )
 
 func main() {

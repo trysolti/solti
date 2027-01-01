@@ -1,4 +1,4 @@
-// EC2 ComputeProvider (solti-oss spec §3.2) over the EC2 Query API
+// EC2 ComputeProvider (trysolti spec §3.2) over the EC2 Query API
 // (Action=…&Version=…, SigV4-signed form POST, XML responses).
 //
 // Provisioning hygiene mirrors the GCP provider: SPOT model with
@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // API defaults (overridable for httptest contract tests).

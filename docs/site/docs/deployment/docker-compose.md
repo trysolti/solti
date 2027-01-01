@@ -6,16 +6,16 @@ sidebar_position: 2
 
 # Docker Compose reference
 
-Source: [`deploy/docker-compose/docker-compose.yaml`](https://github.com/solti-oss/solti/tree/main/deploy/docker-compose) with its `.env.example`. A guided walkthrough is in the [Quickstart](../getting-started/quickstart).
+Source: [`deploy/docker-compose/docker-compose.yaml`](https://github.com/trysolti/solti/tree/main/deploy/docker-compose) with its `.env.example`. A guided walkthrough is in the [Quickstart](../getting-started/quickstart).
 
 ## Services
 
 | Service | Image | Notes |
 | --- | --- | --- |
-| `api` | `ghcr.io/solti-oss/solti-api` | Runs migrations + first-boot bootstrap at start; listens on `:8080`; waits for `postgres`, `redis`, `objectstore`, `registry` health. Writes `/data/bootstrap-result.json`. |
-| `scheduler` | `ghcr.io/solti-oss/solti-scheduler` | `deploy.replicas: 1`; health on `:8091/healthz`; `SOLTI_SCHEDULER_TICK` (default `5s`). |
-| `session-gateway` | `ghcr.io/solti-oss/solti-session-gateway` | `:8090` (WS); `SOLTI_API_URL` for cron prompt auto-dispatch lookups. |
-| `dashboard` | `ghcr.io/solti-oss/solti-dashboard` | nginx static SPA; published on `${SOLTI_DASHBOARD_PORT:-8080}:80`; **single origin** — its nginx proxies `/` api + WS paths. |
+| `api` | `ghcr.io/trysolti/solti-api` | Runs migrations + first-boot bootstrap at start; listens on `:8080`; waits for `postgres`, `redis`, `objectstore`, `registry` health. Writes `/data/bootstrap-result.json`. |
+| `scheduler` | `ghcr.io/trysolti/solti-scheduler` | `deploy.replicas: 1`; health on `:8091/healthz`; `SOLTI_SCHEDULER_TICK` (default `5s`). |
+| `session-gateway` | `ghcr.io/trysolti/solti-session-gateway` | `:8090` (WS); `SOLTI_API_URL` for cron prompt auto-dispatch lookups. |
+| `dashboard` | `ghcr.io/trysolti/solti-dashboard` | nginx static SPA; published on `${SOLTI_DASHBOARD_PORT:-8080}:80`; **single origin** — its nginx proxies `/` api + WS paths. |
 | `postgres` | `postgres:18` | Volume `pgdata`; healthcheck `pg_isready`. |
 | `objectstore` | `${SOLTI_BUILTIN_STORE_IMAGE:-rustfs/rustfs}` | `:9000` + console `:9001`; volume `storedata`; accepts the `MINIO_ROOT_*` contract (RustFS is the bundled drop-in store). |
 | `redis` | `redis:8-alpine` | Locks/cooldowns/login throttle + tunnel bridging; no persistence needed. |

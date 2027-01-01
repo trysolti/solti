@@ -1,4 +1,4 @@
-// Dashboard auto-redirect rule (solti-oss spec §5.3, decision B-2):
+// Dashboard auto-redirect rule (trysolti spec §5.3, decision B-2):
 // after authentication, whenever the dashboard loads `/` or `/orgs`, if
 // the authenticated user is a member of exactly 1 org and that org has
 // exactly 1 project, redirect directly to /org/{orgId}/project/{projectId}.

@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/solti-oss/solti/internal/cronsched"
-	"github.com/solti-oss/solti/internal/metrics"
-	"github.com/solti-oss/solti/internal/provider/compute"
-	"github.com/solti-oss/solti/internal/provider/storage"
-	"github.com/solti-oss/solti/internal/secretsbox"
+	"github.com/trysolti/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/metrics"
+	"github.com/trysolti/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/secretsbox"
 )
 
 // --- memStore §9 additions (the double lives in loop_test.go) ---

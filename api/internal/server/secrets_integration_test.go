@@ -1,6 +1,6 @@
 //go:build integration
 
-// W13 credential-broker integration tests (solti-oss spec §7.6): the
+// W13 credential-broker integration tests (trysolti spec §7.6): the
 // project secret registry CRUD (values never returned), create-time
 // reference validation, and dispatch-time resolution/minting through
 // the §7.2 bootstrap bundle with FAKE minters (no live cloud calls).
@@ -18,9 +18,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/solti-oss/solti/internal/broker"
-	"github.com/solti-oss/solti/internal/db"
-	"github.com/solti-oss/solti/internal/vmtoken"
+	"github.com/trysolti/solti/internal/broker"
+	"github.com/trysolti/solti/internal/db"
+	"github.com/trysolti/solti/internal/vmtoken"
 )
 
 // fakeAWSMinter records the mint request (tag propagation assertions)

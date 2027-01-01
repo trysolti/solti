@@ -1,6 +1,6 @@
 # deploy/packer
 
-`solti bake-image` Packer templates (solti-oss spec §7.4):
+`solti bake-image` Packer templates (trysolti spec §7.4):
 gcp.pkr.hcl, aws.pkr.hcl, azure.pkr.hcl — install the pinned agent
 runtime + soltivm-init + container runtime, producing image family
 `solti-worker-<semver>` in the user's own cloud account via Host-IAM

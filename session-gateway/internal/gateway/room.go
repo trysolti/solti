@@ -13,7 +13,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/solti-oss/solti/internal/redisx"
+	"github.com/trysolti/solti/internal/redisx"
 )
 
 // bridgeMsg is the §10.2 envelope (see the package doc).

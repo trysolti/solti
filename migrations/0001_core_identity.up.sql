@@ -1,4 +1,4 @@
--- Core identity + bootstrap schema (solti-oss spec §6.2, W2 subset).
+-- Core identity + bootstrap schema (trysolti spec §6.2, W2 subset).
 -- Session/cron/workspace tables arrive with their workstreams (W3/W5);
 -- migrations are append-only once released (§6.1).
 

@@ -1,4 +1,4 @@
-module github.com/solti-oss/solti
+module github.com/trysolti/solti
 
 go 1.27
 

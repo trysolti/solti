@@ -1,4 +1,4 @@
-// Azure Virtual Machines ComputeProvider (solti-oss spec §3.2) over the
+// Azure Virtual Machines ComputeProvider (trysolti spec §3.2) over the
 // ARM REST API.
 //
 // Provisioning hygiene mirrors the GCP/AWS providers: Spot priority
@@ -40,7 +40,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // ManagedLabels are applied to every provisioned VM (the orphan

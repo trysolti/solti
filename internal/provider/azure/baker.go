@@ -1,4 +1,4 @@
-// ImageBaker for Azure (solti-oss spec §7.4): `packer build` against
+// ImageBaker for Azure (trysolti spec §7.4): `packer build` against
 // deploy/packer/azure.pkr.hcl (Azure CLI auth path — no stored keys;
 // the build VM's temporary NIC reaches the deployment subnet, no public
 // SSH port) and the Canonical stock URN.
@@ -10,7 +10,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/solti-oss/solti/internal/provider/compute"
+	"github.com/trysolti/solti/internal/provider/compute"
 )
 
 // Baker implements compute.ImageBaker for Azure.

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/api/internal/auth"
+	"github.com/trysolti/solti/api/internal/auth"
 )
 
 // Identity is the resolved caller.

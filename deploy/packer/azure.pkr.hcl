@@ -1,4 +1,4 @@
-# solti worker image — Azure (solti-oss spec §7.4, decision B-3).
+# solti worker image — Azure (trysolti spec §7.4, decision B-3).
 #
 # Authenticates with the operator's Azure CLI login / managed identity
 # (no stored keys). Build VM hygiene: packer reaches the build VM over

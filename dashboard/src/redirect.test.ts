@@ -1,4 +1,4 @@
-// Unit tests for the dashboard auto-redirect rule (solti-oss spec §5.3).
+// Unit tests for the dashboard auto-redirect rule (trysolti spec §5.3).
 import { describe, expect, it } from "vitest";
 import { resolveRedirectPath } from "./redirect";
 import type { Summary } from "./api";

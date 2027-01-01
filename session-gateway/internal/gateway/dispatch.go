@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	coreauth "github.com/solti-oss/solti/internal/auth"
+	coreauth "github.com/trysolti/solti/internal/auth"
 )
 
 // Dispatcher resolves the §9.1 dispatch for one session. ok=false when

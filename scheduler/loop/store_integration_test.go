@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/solti-oss/solti/internal/db"
+	"github.com/trysolti/solti/internal/db"
 )
 
 func newPGStore(t *testing.T) (*PGStore, func()) {

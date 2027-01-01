@@ -12,7 +12,7 @@ describe("docs landing App", () => {
     expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(10); // 6 features + 4 steps
     // header, hero and footer all link out — verify every instance is real
     for (const link of screen.getAllByRole("link", { name: "GitHub" })) {
-      expect(link).toHaveAttribute("href", "https://github.com/solti-oss/solti");
+      expect(link).toHaveAttribute("href", "https://github.com/trysolti/solti");
     }
     for (const link of screen.getAllByRole("link", { name: "API Reference" })) {
       expect(link).toHaveAttribute("href", "https://api.docs.solti.run");

@@ -1,4 +1,4 @@
-// API client for the solti CLI commands (solti-oss spec §6.2 §9.3 REST
+// API client for the solti CLI commands (trysolti spec §6.2 §9.3 REST
 // surface). Bearer access-token auth from the credential store; org and
 // project resolve from /v1/me/summary (the §5.3 1-org/1-project model;
 // flags override for multi-project accounts).

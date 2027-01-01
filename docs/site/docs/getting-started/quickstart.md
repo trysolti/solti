@@ -6,14 +6,14 @@ sidebar_position: 2
 
 # Quickstart
 
-This guide brings up the complete single-node stack from [`deploy/docker-compose`](https://github.com/solti-oss/solti/tree/main/deploy/docker-compose): `solti-api`, `solti-scheduler`, `solti-session-gateway`, the dashboard, Postgres 18, Redis, the built-in object store, and the built-in registry. For the full service reference see [Docker Compose reference](../deployment/docker-compose).
+This guide brings up the complete single-node stack from [`deploy/docker-compose`](https://github.com/trysolti/solti/tree/main/deploy/docker-compose): `solti-api`, `solti-scheduler`, `solti-session-gateway`, the dashboard, Postgres 18, Redis, the built-in object store, and the built-in registry. For the full service reference see [Docker Compose reference](../deployment/docker-compose).
 
 Prerequisites: Docker with Compose v2, and a machine that can reach your cloud when you enable real provisioning.
 
 ## 1. Configure and start the stack
 
 ```bash
-git clone https://github.com/solti-oss/solti
+git clone https://github.com/trysolti/solti
 cd solti/deploy/docker-compose
 cp .env.example .env
 ```

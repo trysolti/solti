@@ -1,7 +1,7 @@
 # docs
 
 docs.solti.run / solti.run / api.docs.solti.run content — landing + docs +
-API reference for the Open-Source Solti Scheduler (solti-oss spec §2).
+API reference for the Open-Source Solti Scheduler (trysolti spec §2).
 
 | App | Path | Domain | Stack |
 | --- | --- | --- | --- |
@@ -47,4 +47,4 @@ DNS lives in `v4/infra/cloudflare` (terraform; pattern per domain:
   `api-reference/openapi.yaml` is grounded in the monorepo code
   (`api/internal/server/server.go`, `internal/config`, `cli/`, `deploy/`,
   `sdks/`) and the constitution spec
-  (`v4/solti-specs/constitution/solti-oss/spec.md`).
+  (`v4/solti-specs/constitution/trysolti/spec.md`).

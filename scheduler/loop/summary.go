@@ -1,4 +1,4 @@
-// W14 run digests (solti-oss spec §9.5): the summary artifact composed
+// W14 run digests (trysolti spec §9.5): the summary artifact composed
 // at a cron run's terminal transition, the chat.jsonl read behind it,
 // and the per-cron notification messages (Slack mrkdwn / Discord
 // markdown / plain) derived from the artifact.
@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/solti-oss/solti/internal/cronsched"
-	"github.com/solti-oss/solti/internal/harness"
-	"github.com/solti-oss/solti/internal/notify"
-	"github.com/solti-oss/solti/internal/provider/storage"
+	"github.com/trysolti/solti/internal/cronsched"
+	"github.com/trysolti/solti/internal/harness"
+	"github.com/trysolti/solti/internal/notify"
+	"github.com/trysolti/solti/internal/provider/storage"
 )
 
 // Notify policies (cron_agent_sessions.notify, §9.5).
