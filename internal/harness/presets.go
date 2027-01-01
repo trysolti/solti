@@ -109,7 +109,7 @@ func BuildInvocation(preset string, spec SessionSpec) Invocation {
 		ep = append(ep, piModelFlags(spec)...)
 		return Invocation{Entrypoint: ep, Args: spec.Args, PrintMode: true}
 	case PresetClaude:
-		ep := []string{"claude", "-p", "--output-format", "stream-json"}
+		ep := []string{"claude", "-p", "--output-format", "stream-json", "--verbose"}
 		if spec.SystemPrompt != "" {
 			ep = append(ep, "--append-system-prompt", spec.SystemPrompt)
 		}
@@ -118,7 +118,10 @@ func BuildInvocation(preset string, spec SessionSpec) Invocation {
 		}
 		return Invocation{Entrypoint: ep, Args: spec.Args, PrintMode: true}
 	case PresetCodex:
-		ep := []string{"codex", "exec", "--json"}
+		// --skip-git-repo-check is mandatory for solti: the workspace is
+		// a mounted volume, never a git repo (found by the live codex
+		// leg, G-HARNESS).
+		ep := []string{"codex", "exec", "--json", "--skip-git-repo-check"}
 		if spec.Model != "" {
 			ep = append(ep, "-m", spec.Model)
 		}

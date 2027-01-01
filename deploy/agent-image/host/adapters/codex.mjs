@@ -123,8 +123,8 @@ export class CodexAdapter {
   turn(text, { emit, signal } = {}) {
     return new Promise((resolve, reject) => {
       const args = this.threadId
-        ? ["exec", "resume", this.threadId, "--json"]
-        : ["exec", "--json"];
+        ? ["exec", "resume", this.threadId, "--json", "--skip-git-repo-check"]
+        : ["exec", "--json", "--skip-git-repo-check"];
       if (this.env.SOLTI_SESSION_MODEL && !this.env.SOLTI_SESSION_MODEL.includes("/")) {
         args.push("-m", this.env.SOLTI_SESSION_MODEL);
       }

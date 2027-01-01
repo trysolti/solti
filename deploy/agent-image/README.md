@@ -33,7 +33,7 @@ viewers and the authoritative `message.completed` records land in
 
 - **pi** — the pinned SDK in-process (default; `SessionManager.continueRecent` resumes the workspace-persisted pi state for full-context turns).
 - **claude** — `claude -p --output-format stream-json [--resume <id>]` per viewer message (session id from the first init event; needs the Claude Code CLI in the image).
-- **codex** — `codex exec --json` / `codex exec resume <threadId> --json` per viewer message (needs the codex CLI in the image).
+- **codex** — `codex exec --json --skip-git-repo-check` / `codex exec resume <threadId> --json --skip-git-repo-check` per viewer message (needs the codex CLI in the image).
 
 Selection: `SOLTI_TIER2_AGENT` env override, else pi SDK → claude → codex on PATH. Images that want another agent install the CLI and set `SOLTI_TIER2_AGENT`; other base images can run this host (or their own) if their entrypoint reacts to `SOLTI_TIER2=1`.
 

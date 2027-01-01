@@ -214,14 +214,17 @@ func TestBuildInvocation(t *testing.T) {
 	if strings.Join(inv.Entrypoint, " ") != strings.Join(want, " ") || !inv.PrintMode {
 		t.Fatalf("pi invocation = %v, want %v", inv.Entrypoint, want)
 	}
-	// claude preset.
+	// claude preset. --verbose is mandatory: claude-code rejects
+	// `-p --output-format stream-json` without it (found by the live
+	// claude leg, G-HARNESS).
 	inv = BuildInvocation(PresetClaude, SessionSpec{Model: "sonnet"})
-	if !strings.Contains(strings.Join(inv.Entrypoint, " "), "claude -p --output-format stream-json --model sonnet") {
+	if !strings.Contains(strings.Join(inv.Entrypoint, " "), "claude -p --output-format stream-json --verbose --model sonnet") {
 		t.Fatalf("claude invocation = %v", inv.Entrypoint)
 	}
-	// codex preset.
+	// codex preset (--skip-git-repo-check mandatory: the workspace is
+	// never a git repo — live codex leg, G-HARNESS).
 	inv = BuildInvocation(PresetCodex, SessionSpec{})
-	if inv.Entrypoint[0] != "codex" || inv.Entrypoint[1] != "exec" || inv.Entrypoint[2] != "--json" {
+	if !strings.Contains(strings.Join(inv.Entrypoint, " "), "codex exec --json --skip-git-repo-check") {
 		t.Fatalf("codex invocation = %v", inv.Entrypoint)
 	}
 	// generic preset: no entrypoint injection.

@@ -69,8 +69,8 @@ One JSON record per WebSocket text frame. Connect to the session-gateway viewer 
 | Host | Mechanism | Resume |
 | --- | --- | --- |
 | **pi** (default) | pinned SDK in-process (`@earendil-works/pi-coding-agent`) | `SessionManager.continueRecent` over the workspace-persisted pi state — full-context resume |
-| **claude** | `claude -p --output-format stream-json` per viewer message | `--resume <sessionId>` from the first run's init event (claude's own session files) |
-| **codex** | `codex exec --json` per viewer message | `codex exec resume <threadId> --json` (verified in codex-rs `exec` CLI: `ResumeArgs` with a positional session id / `--last`) |
+| **claude** | `claude -p --output-format stream-json --verbose` per viewer message | `--resume <sessionId>` from the first run's init event (claude's own session files) |
+| **codex** | `codex exec --json --skip-git-repo-check` per viewer message | `codex exec resume <threadId> --json --skip-git-repo-check` (verified in codex-rs `exec` CLI: `ResumeArgs` with a positional session id / `--last`) |
 
 Selection order: `SOLTI_TIER2_AGENT` env, then pi SDK → claude CLI → codex CLI. Usage provenance is **measured** for all three (usage from pi messages / claude result events / codex `turn.completed`); provider-reported costs ride `usage.cost.totalFromProvider`.
 

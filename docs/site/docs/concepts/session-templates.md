@@ -17,7 +17,7 @@ A **session template** is the JSON payload that fully describes an agent session
   "model_provider": "openai",
   "model": "gpt-4.1",
   "image": "alpine:latest",
-  "entrypoint": ["claude", "-p", "--output-format", "stream-json"],
+  "entrypoint": ["claude", "-p", "--output-format", "stream-json", "--verbose"],
   "args": [],
   "env": { "API_BASE": "https://example.internal" },
   "vm": { "family": "e2-standard-2", "gpu_type": "", "gpu_count": 0 },

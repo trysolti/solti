@@ -138,7 +138,9 @@ export class ClaudeAdapter {
    */
   turn(text, { emit, signal } = {}) {
     return new Promise((resolve, reject) => {
-      const args = ["-p", "--output-format", "stream-json"];
+      // --verbose is mandatory with -p + stream-json (live leg finding,
+      // G-HARNESS) — matches the tier-1 claude preset invocation.
+      const args = ["-p", "--output-format", "stream-json", "--verbose"];
       if (this.sessionId) args.push("--resume", this.sessionId);
       if (this.env.SOLTI_SESSION_MODEL && !this.env.SOLTI_SESSION_MODEL.includes("/")) {
         args.push("--model", this.env.SOLTI_SESSION_MODEL);
