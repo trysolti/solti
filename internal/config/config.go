@@ -601,6 +601,12 @@ func (c *Config) applyEnvOverrides() {
 	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_IMAGE_FAMILY"); v != "" {
 		c.Deployment.VM.ImageFamily = v
 	}
+	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_WORKER_BINARIES_URL"); v != "" {
+		// Env override added with the stock install hook itself (the
+		// .env.example documents this name; only the YAML key worked
+		// before — found by the dogfood cron live leg).
+		c.Deployment.VM.WorkerBinariesURL = v
+	}
 	if v := os.Getenv("SOLTI_DEPLOYMENT_VM_DISK_GB"); v != "" {
 		if n := atoi(v); n > 0 {
 			c.Deployment.VM.DiskGB = n

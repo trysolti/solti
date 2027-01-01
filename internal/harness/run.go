@@ -274,7 +274,7 @@ func Run(ctx context.Context, opts Options) (string, error) {
 	// sessions (the bundle strips the prompt at spawn; §9.1).
 	prompt := spec.Prompt
 	if prompt == "" && spec.CronLinked {
-		prompt = waitDispatchPrompt(ctx, tunnel, DispatchWait)
+		prompt = waitDispatchPrompt(ctx, tunnel, DispatchWait, log)
 		if prompt == "" {
 			const reason = "cron dispatch never arrived"
 			log.Warn(reason)
@@ -491,23 +491,32 @@ func applyEvents(ctx context.Context, tr *Transcript, arts *Artifacts, log *slog
 }
 
 // waitDispatchPrompt blocks for the §9.1 dispatch frame (cron-linked
-// sessions) up to wait.
-func waitDispatchPrompt(ctx context.Context, tunnel *Tunnel, wait time.Duration) string {
+// sessions) up to wait. Frames seen during the wait are logged (dispatch
+// debugging: a silent wait otherwise hides path-vs-consumer bugs).
+func waitDispatchPrompt(ctx context.Context, tunnel *Tunnel, wait time.Duration, log *slog.Logger) string {
 	if tunnel == nil {
 		return ""
 	}
 	deadline := time.After(wait)
+	seen := 0
+	log.Info("dispatch wait started", "wait", wait.String())
 	for {
 		select {
 		case <-ctx.Done():
+			log.Warn("dispatch wait aborted by context", "frames_seen", seen)
 			return ""
 		case <-deadline:
+			log.Warn("dispatch wait expired", "frames_seen", seen)
 			return ""
 		case ev, ok := <-tunnel.Events():
 			if !ok {
+				log.Warn("dispatch wait ended: tunnel events closed", "frames_seen", seen)
 				return ""
 			}
+			seen++
+			log.Info("dispatch wait frame", "kind", ev.Kind)
 			if ev.Kind == "dispatch" && ev.Prompt != "" {
+				log.Info("dispatch received", "frames_seen", seen)
 				return ev.Prompt
 			}
 		}
