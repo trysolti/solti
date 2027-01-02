@@ -114,8 +114,8 @@ func runLiveAgent(t *testing.T, agent, keyEnv string) {
 	// Last assistant line must carry measured usage with real token
 	// counts, and the agent must have answered with OK.
 	var last struct {
-		Role    string `json:"role"`
-		Usage   *struct {
+		Role  string `json:"role"`
+		Usage *struct {
 			Provenance string `json:"provenance"`
 			Input      int64  `json:"input"`
 			Output     int64  `json:"output"`

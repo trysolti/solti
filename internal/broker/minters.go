@@ -14,7 +14,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-"net/http"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"

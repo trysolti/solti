@@ -51,9 +51,14 @@ patterns=(
   'github[_ ]?app'
 )
 
-# Tracked files minus exclusions.
+# Tracked files minus exclusions. The script and allowlist are excluded
+# via whole-line fixed-string match (grep -xF): \Q...\E is a GNU PCRE-ism
+# silently ignored by GNU grep 3.x -E on Linux, which made the CI scan
+# these two files themselves (false violations). Regex exclusions are
+# kept only for the pattern-shaped ones (LICENSE/docs/README).
 filelist=$(git ls-files -z | tr '\0' '\n' \
-  | grep -vE '(^LICENSE$|^docs/|(^|/)README\.md$|^\Q'"$SCRIPT"'\E$|^\Q'"$ALLOWLIST"'\E$)')
+  | grep -vE '(^LICENSE$|^docs/|(^|/)README\.md$)' \
+  | grep -vxF -e "$SCRIPT" -e "$ALLOWLIST")
 if [ -z "$filelist" ]; then
   echo "strip-audit: no files to scan" >&2
   exit 2

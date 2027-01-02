@@ -20,3 +20,14 @@ internal/provider/azure/azure_test.go	subscription	Azure ARM resource namespace 
 internal/provider/factory_test.go	subscription	Azure ARM resource namespace (test fixture)
 internal/provider/azure/live_test.go	subscription	Azure ARM resource namespace (AZURE_SUBSCRIPTION_ID env, /subscriptions/{id}/ harness wiring)
 tools/live-e2e-azure.sh	subscription	Azure ARM resource namespace (az CLI calls; scarcity-azure-subscription-id secret ref)
+# Change (2027-01-02 CI pass): remaining audit false positives on the
+# spec's own concepts — §11 token pricing (budget estimation, NOT SaaS
+# plan pricing), §12 secretsbox sealed-at-rest (NOT v3 Sealed Secrets
+# keys), and an Azure ARM test fixture matching the same "subscription"
+# sense allowlisted above.
+internal/cost/spend.go	pricing	Spec §11 token-pricing seam (TokenPricer; estimation input to budget guardrails, §9.4/§11)
+scheduler/loop/loop.go	pricing	Spec §11 token pricing for budget enforcement (comment)
+scheduler/loop/budget_test.go	pricing	Spec §11 token pricing → budget decision (test comment)
+internal/cost/data/model_price_table.json	billing	Price-table metadata string: explicitly disclaims billing use (estimation-only per §11)
+internal/config/config_test.go	subscription	Azure ARM resource namespace (test fixture SubnetID path)
+internal/broker/broker.go	sealed[_ ]?secrets?	Spec §12 secretsbox sealed-at-rest value (own mechanism; not v3 Sealed Secrets keys)

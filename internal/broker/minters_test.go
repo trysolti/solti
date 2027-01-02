@@ -47,7 +47,7 @@ func stsFake(t *testing.T, secret string, saw *AssumeRoleRequest) *httptest.Serv
 			return
 		}
 		_ = xml.NewEncoder(w).Encode(struct {
-			XMLName xml.Name `xml:"AssumeRoleResponse"`
+			XMLName     xml.Name `xml:"AssumeRoleResponse"`
 			Credentials struct {
 				AccessKeyID     string `xml:"AccessKeyId"`
 				SecretAccessKey string `xml:"SecretAccessKey"`

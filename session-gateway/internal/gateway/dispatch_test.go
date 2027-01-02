@@ -252,6 +252,7 @@ type stubFunc func(sessionID string) (prompt, runID string, ok bool, err error)
 func (f stubFunc) Dispatch(_ context.Context, sessionID string) (string, string, bool, error) {
 	return f(sessionID)
 }
+
 // Contract regression: the dispatch control frame MUST carry "solti" as
 // the first key — the harness's parseControl fast path requires it
 // (payload[1:8]); a map-built frame orders keys alphabetically and the
