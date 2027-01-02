@@ -10,6 +10,7 @@ package broker
 import (
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 // refPattern matches ONLY the broker reference grammar; ${VAR} shell
@@ -42,7 +43,10 @@ var refLikePattern = regexp.MustCompile(`\$\{[a-z0-9_]*[:.][^}]*\}`)
 
 // MalformedRefs returns the ${...} tokens in env that look like broker
 // references but do not parse as valid ones (unknown store namespace,
-// or a ${secrets.X} whose name breaks the registry rule).
+// or a ${secrets.X} whose name breaks the registry rule). The result is
+// sorted: env is a map (Go iteration order is randomized), so callers
+// like the CREATE-path lint that report only the first offender get a
+// deterministic error message.
 func MalformedRefs(env map[string]string) []string {
 	var out []string
 	for _, value := range env {
@@ -53,6 +57,7 @@ func MalformedRefs(env map[string]string) []string {
 			out = append(out, token)
 		}
 	}
+	slices.Sort(out)
 	return out
 }
 

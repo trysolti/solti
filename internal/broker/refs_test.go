@@ -97,7 +97,9 @@ func TestMalformedRefsCatchesUnparseableRefSpellings(t *testing.T) {
 		"EMPTY_NS": "${:x}",
 	}
 	got := MalformedRefs(env)
-	want := []string{"${not_a_store:x}", "${secrets.UPPER}", "${:x}"}
+	// MalformedRefs sorts its result (map iteration order is randomized);
+	// lexicographic order of the malformed tokens below:
+	want := []string{"${:x}", "${not_a_store:x}", "${secrets.UPPER}"}
 	if len(got) != len(want) {
 		t.Fatalf("MalformedRefs = %v, want %v", got, want)
 	}
