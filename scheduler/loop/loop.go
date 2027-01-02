@@ -668,10 +668,13 @@ func (l *Loop) estimateRunCost(ctx context.Context, sess SessionRow, elapsed tim
 }
 
 // terminalStateFor maps a tearing_down (or canceled-with-VM) session to
-// its terminal state: failed when the row carries a failure marker
-// (W12 §9.4 budget_exceeded), completed otherwise.
+// its terminal state: failed when the row carries an error (the harness
+// finish callback stores body.Error — e.g. "cron dispatch never
+// arrived"; W12 §9.4 budget_exceeded lands here too), completed
+// otherwise. Before the dogfood cron leg only the budget marker mapped
+// to failed, so error-carrying runs headlined "completed" in digests.
 func terminalStateFor(sess SessionRow) string {
-	if sess.Error != nil && *sess.Error == ReasonBudgetExceeded {
+	if sess.Error != nil && *sess.Error != "" {
 		return StateFailed
 	}
 	return StateCompleted
